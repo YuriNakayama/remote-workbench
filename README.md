@@ -1,0 +1,68 @@
+# remote-workbench
+
+コーディングエージェントを 24 時間常駐させ、スマホからでも操作できるリモート開発基盤です。インフラは Terraform で管理します。
+
+現在の実装は AWS Lightsail ＋ Claude Code です。エージェントや置き場所（Codex、EC2 など）は入れ替える前提で、名前や構成をそれらに依存させないようにしています。
+
+## ねらい
+
+- ローカルと同等の開発環境（Docker・git・gh など）をクラウドに置き、PC のスリープや回線断に左右されずにエージェントを動かし続ける
+- Claude Code の Remote Control で、スマホの Claude アプリ（Code タブ）や claude.ai/code からセッションを操作する
+- Lightsail の月額固定料金で、費用を予測しやすくする
+
+## 全体像
+
+```
+スマホ / PC ──(Claude アプリ・claude.ai/code)──▶ Anthropic ◀── Remote Control ──┐
+      │                                                                          │
+      └──────────(Tailscale: SSH)────────────▶ Lightsail インスタンス (Ubuntu 24.04)
+                                               ├── tmux "agent": claude --remote-control
+                                               ├── Docker / git / gh
+                                               └── /data（作業領域。別ディスクで作り直しても残る）
+```
+
+- 公開ポートは Tailscale 用 UDP 41641 と、Lightsail コンソールのブラウザ SSH 用の 22 番だけ
+- SSH は Tailscale 経由で行う
+
+## ディレクトリ
+
+```
+.
+├── README.md
+└── infra/
+    ├── environment/
+    │   └── dev/        # 環境ごとのルート。ここで terraform を実行する
+    ├── module/
+    │   └── devbox/     # Lightsail 開発機一式（インスタンス・ディスク・ポート・初回起動スクリプト）
+    └── script/         # 運用スクリプト置き場（今は空）
+```
+
+## 前提
+
+- Terraform 1.6 以上、AWS CLI
+- AWS の認証情報（ルートユーザーではなく、IAM ユーザーか IAM Identity Center を推奨）
+- SSH 鍵ペア
+- Tailscale のアカウントと事前認証キー
+- Claude の Pro または Max プラン（Remote Control は Claude アカウントでのログインが必須で、API キーだけでは使えない）
+
+## はじめ方
+
+```bash
+cd infra/environment/dev
+cp terraform.tfvars.example terraform.tfvars   # 編集する
+terraform init
+terraform plan
+terraform apply
+```
+
+apply 後の初回ログインやエージェント起動の手順、注意点は [infra/README.md](infra/README.md) を参照してください。
+
+## 費用の目安（月額・USD）
+
+| 項目 | 金額 |
+|---|---|
+| Lightsail `large_3_0`（8GB／2vCPU） | $44 |
+| 追加ディスク・スナップショット | 数ドル〜十数ドル |
+| Claude Max | $100〜$200 |
+
+CPU はバースト型なので、ビルドを長時間回す用途では上位プランか計算最適化プラン（`c_*`）も検討してください。
