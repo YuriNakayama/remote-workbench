@@ -2,7 +2,7 @@
 
 name              = "remote-workbench"
 region            = "ap-northeast-1"
-availability_zone = "ap-northeast-1a"
+availability_zone = "ap-northeast-1c"
 bundle_id         = "large_3_0" # 8GB/2vCPU。重いビルドが多いなら xlarge_3_0（16GB/4vCPU）
 data_disk_size_gb = 64
 

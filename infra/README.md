@@ -23,7 +23,7 @@ infra/
 | `aws_lightsail_instance_public_ports` | 開けるのは Tailscale 用 UDP 41641 と、ブラウザ SSH 用の 22（Lightsail コンソールからのみ）だけ |
 | `aws_budgets_budget` | `budget_email` を設定したときだけ作る。AWS アカウント全体の月額予算アラート |
 
-初回起動スクリプト（`module/devbox/templates/user_data.sh.tftpl`）で入るもの: 開発ユーザー、Docker、gh、Tailscale（`--ssh` 付き）、Claude Code、スワップ 4GB、自動セキュリティ更新、データディスクの mount、エージェント起動補助 `agent-start`。
+初回起動スクリプト（本体は `module/devbox/templates/devbox-init.sh.tftpl`）で入るもの: 開発ユーザー、Docker、gh、Tailscale（`--ssh` 付き）、Claude Code、スワップ 4GB、自動セキュリティ更新、データディスクの mount、エージェント起動補助 `agent-start`。
 
 ## 使い方
 
@@ -81,6 +81,8 @@ sudo systemctl enable claude-agent.service   # 再起動時も自動で立ち上
 - **`user_data` は初回起動時だけ実行されます**。`ignore_changes` にしているので、テンプレートを直しても既存のインスタンスには反映されません。反映するには `terraform apply -replace=module.devbox.aws_lightsail_instance.this` で作り直してください。`/data` の中身は残りますが、ホームディレクトリ（Claude のログイン情報や `~/.claude` の設定など）は消えます。
 - **Tailscale の認証キーはインスタンスのメタデータと tfstate に残ります**。使い捨てのキーを使い、state は foundation で作った S3 バケット（暗号化・バージョニング有効）に置いてください。
 - **CPU はバースト型です**。ビルドを長時間回すと遅くなります。Lightsail コンソールで CPU バースト残量のアラームを設定してください。
+- **初回起動スクリプトは 2 段構成です**。Lightsail は user_data の先頭に自前の処理を足して `/bin/sh` で実行するため、`user_data.sh.tftpl`（sh で動くラッパー）が本体 `devbox-init.sh.tftpl` を `/usr/local/sbin/devbox-init.sh` に書き出して bash で実行します。本体に bash の構文を書くのは構いませんが、ラッパーには書かないでください。
+- **AZ は追加ディスクが作れるところにしてください**。東京では 1c と 1d だけで、1a では作れません。
 - **`bundle_id` は実在を確認してください**: `aws lightsail get-bundles --query 'bundles[?isActive].[bundleId,price,ramSizeInGb,cpuCount]' --output table`
 - **自動スナップショットの対象**: 追加ディスクが含まれるかは未確認です。`/data` は Git に push するか、ディスクのスナップショットを別に取る運用にしてください。
 - **Bedrock を使う場合**: Lightsail にはインスタンスプロファイルがありません。OpenClaw ブループリントと同様の AssumeRole 構成が別途必要です（このたたき台には含まれていません）。

@@ -10,8 +10,9 @@ variable "region" {
 }
 
 variable "availability_zone" {
-  type    = string
-  default = "ap-northeast-1a"
+  description = "Lightsail の追加ディスクが作れる AZ にする（東京は 1c/1d のみで、1a は不可）"
+  type        = string
+  default     = "ap-northeast-1c"
 }
 
 variable "blueprint_id" {
