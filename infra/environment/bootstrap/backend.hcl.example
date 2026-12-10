@@ -1,0 +1,3 @@
+# cp backend.hcl.example backend.hcl（backend.hcl は git に入れない）
+# 値は terraform output state_bucket
+bucket = "remote-workbench-tfstate-<ACCOUNT_ID>"

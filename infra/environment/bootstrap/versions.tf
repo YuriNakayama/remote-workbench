@@ -8,15 +8,15 @@ terraform {
     }
   }
 
-  # 初回はローカル state で apply し、バケットができたら S3 に移す:
-  #   1. 下のブロックのコメントを外し、bucket を output の state_bucket に合わせる
-  #   2. terraform init -migrate-state
-  # backend "s3" {
-  #   bucket       = "remote-workbench-tfstate-<ACCOUNT_ID>"
-  #   key          = "bootstrap/terraform.tfstate"
-  #   region       = "ap-northeast-1"
-  #   use_lockfile = true
-  # }
+  # state は自身が作る S3 バケットに置く。バケット名（アカウント ID を含む）は
+  # git に入れない backend.hcl で渡す: terraform init -backend-config=backend.hcl
+  # まっさらなアカウントで作り直すときは、このブロックをコメントアウトしてローカル state で
+  # 一度 apply し、戻してから terraform init -migrate-state -backend-config=backend.hcl
+  backend "s3" {
+    key          = "bootstrap/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

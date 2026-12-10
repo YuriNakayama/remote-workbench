@@ -33,14 +33,17 @@ infra/
 
 ```bash
 cd environment/bootstrap
-terraform init
+cp backend.hcl.example backend.hcl   # bucket を記入（git には入らない）
+terraform init -backend-config=backend.hcl
 terraform apply
 terraform output next_steps
 ```
 
+bootstrap の state は自身が作った S3 バケット（`bootstrap/terraform.tfstate`）に置いています。バケット名にはアカウント ID が含まれるため、公開リポジトリに書かず `backend.hcl` で渡します。
+
 - **IAM ユーザーの権限**：Lightsail、Budgets、自分の環境の state（`<env>/` 配下）の読み書きだけです。IAM の権限は持たないので、自分の権限を広げることはできません。
 - **アクセスキー**：state に平文で残るのを避けるため、Terraform では作りません。`next_steps` の出力に従って CLI で発行し、`aws configure --profile remote-workbench-dev` で登録してください。
-- **bootstrap の state**：初回はローカルに置かれます。バケットができたら `versions.tf` の backend を有効にし、`terraform init -migrate-state` で S3 に移してください。
+- **まっさらなアカウントで作り直す場合**：バケットがまだないので、`versions.tf` の backend をコメントアウトしてローカル state で一度 apply し、戻してから `terraform init -migrate-state -backend-config=backend.hcl` で S3 に移します。
 - **ルートユーザー**：bootstrap を apply し、dev 用ユーザーで動くことを確かめたら、ルートのアクセスキーをコンソールで削除し、MFA を設定してください。
 
 ### 2. dev
