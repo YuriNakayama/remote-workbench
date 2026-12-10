@@ -50,14 +50,17 @@
 
 ```bash
 # 1. 実行用 IAM ユーザーと tfstate 用バケットを作る（管理者の認証情報で 1 回だけ）
+#    初回はバケットがまだないので、手順は infra/README.md を参照
 cd infra/foundation
-terraform init && terraform apply
+cp backend.hcl.example backend.hcl   # bucket を記入（git には入らない）
+terraform init -backend-config=backend.hcl && terraform apply
 
 # 2. 発行したアクセスキーのプロファイルで開発機を作る
 export AWS_PROFILE=remote-workbench-dev
 cd ../environment/dev
 cp terraform.tfvars.example terraform.tfvars   # 編集する
-terraform init
+cp backend.hcl.example backend.hcl             # bucket を記入（git には入らない）
+terraform init -backend-config=backend.hcl
 terraform plan
 terraform apply
 ```

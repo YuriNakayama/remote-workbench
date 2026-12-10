@@ -8,15 +8,14 @@ terraform {
     }
   }
 
-  # infra/foundation を apply したらコメントを外し、bucket を output の state_bucket に合わせて
-  # terraform init（ローカル state があれば terraform init -migrate-state）。
-  # IAM ユーザーが読み書きできるのは dev/ 配下だけなので key は変えないこと
-  # backend "s3" {
-  #   bucket       = "remote-workbench-tfstate-<ACCOUNT_ID>"
-  #   key          = "dev/terraform.tfstate"
-  #   region       = "ap-northeast-1"
-  #   use_lockfile = true
-  # }
+  # state は infra/foundation が作る S3 バケットに置く。バケット名（アカウント ID を含む）は
+  # git に入れない backend.hcl で渡す: terraform init -backend-config=backend.hcl
+  # 実行用 IAM ユーザーが読み書きできるのは dev/ 配下だけなので key は変えないこと
+  backend "s3" {
+    key          = "dev/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

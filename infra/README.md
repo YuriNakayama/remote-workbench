@@ -52,8 +52,8 @@ foundation の state は自身が作った S3 バケット（`foundation/terrafo
 export AWS_PROFILE=remote-workbench-dev
 cd environment/dev
 cp terraform.tfvars.example terraform.tfvars   # 編集する
-# versions.tf の backend "s3" を有効にし、bucket を foundation の state_bucket に合わせる
-terraform init
+cp backend.hcl.example backend.hcl             # bucket に foundation の state_bucket を記入（git には入らない）
+terraform init -backend-config=backend.hcl
 terraform apply
 ```
 

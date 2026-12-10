@@ -12,6 +12,6 @@ output "next_steps" {
     "aws iam create-access-key --user-name ${u.name}",
     "aws configure --profile ${var.project}-${env}",
     "export AWS_PROFILE=${var.project}-${env}",
-    "# infra/environment/${env}/versions.tf の backend \"s3\" を有効にし bucket = \"${aws_s3_bucket.state.bucket}\" にして terraform init",
+    "# infra/environment/${env}/backend.hcl に bucket = \"${aws_s3_bucket.state.bucket}\" を書いて terraform init -backend-config=backend.hcl",
   ]) }
 }
