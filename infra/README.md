@@ -6,8 +6,8 @@ Lightsail 上に Claude Code を 24 時間常駐させ、スマホの Claude ア
 
 ```
 infra/
+├── foundation/     # 全環境の土台（state と権限）。管理者の認証情報で最初に 1 回だけ実行。tfstate 用 S3 バケットと各環境用の IAM ユーザー
 ├── environment/
-│   ├── bootstrap/  # 管理者の認証情報で最初に 1 回だけ実行。各環境用の IAM ユーザーと tfstate 用 S3 バケット
 │   └── dev/        # 環境ごとのルート。provider・backend・tfvars・予算アラート。ここで terraform を実行する
 ├── module/
 │   └── devbox/     # Lightsail 開発機一式（インスタンス・ディスク・ポート・初回起動スクリプト）
@@ -27,24 +27,24 @@ infra/
 
 ## 使い方
 
-### 1. bootstrap（最初に 1 回だけ、管理者の認証情報で）
+### 1. foundation（最初に 1 回だけ、管理者の認証情報で）
 
 各環境を実行する IAM ユーザー（`remote-workbench-<env>-terraform`）と、tfstate 用の S3 バケット（`remote-workbench-tfstate-<アカウント ID>`）を作ります。
 
 ```bash
-cd environment/bootstrap
+cd foundation
 cp backend.hcl.example backend.hcl   # bucket を記入（git には入らない）
 terraform init -backend-config=backend.hcl
 terraform apply
 terraform output next_steps
 ```
 
-bootstrap の state は自身が作った S3 バケット（`bootstrap/terraform.tfstate`）に置いています。バケット名にはアカウント ID が含まれるため、公開リポジトリに書かず `backend.hcl` で渡します。
+foundation の state は自身が作った S3 バケット（`bootstrap/terraform.tfstate`。キー名は旧名のまま）に置いています。バケット名にはアカウント ID が含まれるため、公開リポジトリに書かず `backend.hcl` で渡します。
 
 - **IAM ユーザーの権限**：Lightsail、Budgets、自分の環境の state（`<env>/` 配下）の読み書きだけです。IAM の権限は持たないので、自分の権限を広げることはできません。
 - **アクセスキー**：state に平文で残るのを避けるため、Terraform では作りません。`next_steps` の出力に従って CLI で発行し、`aws configure --profile remote-workbench-dev` で登録してください。
 - **まっさらなアカウントで作り直す場合**：バケットがまだないので、`versions.tf` の backend をコメントアウトしてローカル state で一度 apply し、戻してから `terraform init -migrate-state -backend-config=backend.hcl` で S3 に移します。
-- **ルートユーザー**：bootstrap を apply し、dev 用ユーザーで動くことを確かめたら、ルートのアクセスキーをコンソールで削除し、MFA を設定してください。
+- **ルートユーザー**：foundation を apply し、dev 用ユーザーで動くことを確かめたら、ルートのアクセスキーをコンソールで削除し、MFA を設定してください。
 
 ### 2. dev
 
@@ -52,7 +52,7 @@ bootstrap の state は自身が作った S3 バケット（`bootstrap/terraform
 export AWS_PROFILE=remote-workbench-dev
 cd environment/dev
 cp terraform.tfvars.example terraform.tfvars   # 編集する
-# versions.tf の backend "s3" を有効にし、bucket を bootstrap の state_bucket に合わせる
+# versions.tf の backend "s3" を有効にし、bucket を foundation の state_bucket に合わせる
 terraform init
 terraform apply
 ```
@@ -79,7 +79,7 @@ sudo systemctl enable claude-agent.service   # 再起動時も自動で立ち上
 
 - **Remote Control は Claude アカウントでのログインが必須**です。API キーだけの構成では使えません。Bedrock 経由の認証でも使えない可能性が高いです（未確認）。
 - **`user_data` は初回起動時だけ実行されます**。`ignore_changes` にしているので、テンプレートを直しても既存のインスタンスには反映されません。反映するには `terraform apply -replace=module.devbox.aws_lightsail_instance.this` で作り直してください。`/data` の中身は残りますが、ホームディレクトリ（Claude のログイン情報や `~/.claude` の設定など）は消えます。
-- **Tailscale の認証キーはインスタンスのメタデータと tfstate に残ります**。使い捨てのキーを使い、state は bootstrap で作った S3 バケット（暗号化・バージョニング有効）に置いてください。
+- **Tailscale の認証キーはインスタンスのメタデータと tfstate に残ります**。使い捨てのキーを使い、state は foundation で作った S3 バケット（暗号化・バージョニング有効）に置いてください。
 - **CPU はバースト型です**。ビルドを長時間回すと遅くなります。Lightsail コンソールで CPU バースト残量のアラームを設定してください。
 - **`bundle_id` は実在を確認してください**: `aws lightsail get-bundles --query 'bundles[?isActive].[bundleId,price,ramSizeInGb,cpuCount]' --output table`
 - **自動スナップショットの対象**: 追加ディスクが含まれるかは未確認です。`/data` は Git に push するか、ディスクのスナップショットを別に取る運用にしてください。

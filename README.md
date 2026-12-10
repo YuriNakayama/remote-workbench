@@ -30,8 +30,8 @@
 .
 ├── README.md
 └── infra/
+    ├── foundation/     # 全環境の土台。tfstate 用バケットと各環境の実行用 IAM ユーザー（管理者が最初に 1 回だけ実行）
     ├── environment/
-    │   ├── bootstrap/  # 実行用 IAM ユーザーと tfstate 用バケット（管理者が最初に 1 回だけ実行）
     │   └── dev/        # 環境ごとのルート。ここで terraform を実行する
     ├── module/
     │   └── devbox/     # Lightsail 開発機一式（インスタンス・ディスク・ポート・初回起動スクリプト）
@@ -50,12 +50,12 @@
 
 ```bash
 # 1. 実行用 IAM ユーザーと tfstate 用バケットを作る（管理者の認証情報で 1 回だけ）
-cd infra/environment/bootstrap
+cd infra/foundation
 terraform init && terraform apply
 
 # 2. 発行したアクセスキーのプロファイルで開発機を作る
 export AWS_PROFILE=remote-workbench-dev
-cd ../dev
+cd ../environment/dev
 cp terraform.tfvars.example terraform.tfvars   # 編集する
 terraform init
 terraform plan

@@ -8,7 +8,7 @@ terraform {
     }
   }
 
-  # environment/bootstrap を apply したらコメントを外し、bucket を output の state_bucket に合わせて
+  # infra/foundation を apply したらコメントを外し、bucket を output の state_bucket に合わせて
   # terraform init（ローカル state があれば terraform init -migrate-state）。
   # IAM ユーザーが読み書きできるのは dev/ 配下だけなので key は変えないこと
   # backend "s3" {
