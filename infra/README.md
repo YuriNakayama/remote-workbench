@@ -7,6 +7,7 @@ Lightsail 上に Claude Code を 24 時間常駐させ、スマホの Claude ア
 ```
 infra/
 ├── environment/
+│   ├── bootstrap/  # 管理者の認証情報で最初に 1 回だけ実行。各環境用の IAM ユーザーと tfstate 用 S3 バケット
 │   └── dev/        # 環境ごとのルート。provider・backend・tfvars・予算アラート。ここで terraform を実行する
 ├── module/
 │   └── devbox/     # Lightsail 開発機一式（インスタンス・ディスク・ポート・初回起動スクリプト）
@@ -26,9 +27,29 @@ infra/
 
 ## 使い方
 
+### 1. bootstrap（最初に 1 回だけ、管理者の認証情報で）
+
+各環境を実行する IAM ユーザー（`remote-workbench-<env>-terraform`）と、tfstate 用の S3 バケット（`remote-workbench-tfstate-<アカウント ID>`）を作ります。
+
 ```bash
+cd environment/bootstrap
+terraform init
+terraform apply
+terraform output next_steps
+```
+
+- **IAM ユーザーの権限**：Lightsail、Budgets、自分の環境の state（`<env>/` 配下）の読み書きだけです。IAM の権限は持たないので、自分の権限を広げることはできません。
+- **アクセスキー**：state に平文で残るのを避けるため、Terraform では作りません。`next_steps` の出力に従って CLI で発行し、`aws configure --profile remote-workbench-dev` で登録してください。
+- **bootstrap の state**：初回はローカルに置かれます。バケットができたら `versions.tf` の backend を有効にし、`terraform init -migrate-state` で S3 に移してください。
+- **ルートユーザー**：bootstrap を apply し、dev 用ユーザーで動くことを確かめたら、ルートのアクセスキーをコンソールで削除し、MFA を設定してください。
+
+### 2. dev
+
+```bash
+export AWS_PROFILE=remote-workbench-dev
 cd environment/dev
 cp terraform.tfvars.example terraform.tfvars   # 編集する
+# versions.tf の backend "s3" を有効にし、bucket を bootstrap の state_bucket に合わせる
 terraform init
 terraform apply
 ```
@@ -55,7 +76,7 @@ sudo systemctl enable claude-agent.service   # 再起動時も自動で立ち上
 
 - **Remote Control は Claude アカウントでのログインが必須**です。API キーだけの構成では使えません。Bedrock 経由の認証でも使えない可能性が高いです（未確認）。
 - **`user_data` は初回起動時だけ実行されます**。`ignore_changes` にしているので、テンプレートを直しても既存のインスタンスには反映されません。反映するには `terraform apply -replace=module.devbox.aws_lightsail_instance.this` で作り直してください。`/data` の中身は残りますが、ホームディレクトリ（Claude のログイン情報や `~/.claude` の設定など）は消えます。
-- **Tailscale の認証キーはインスタンスのメタデータと tfstate に残ります**。使い捨てのキーを使い、state は暗号化した S3 backend に置いてください。
+- **Tailscale の認証キーはインスタンスのメタデータと tfstate に残ります**。使い捨てのキーを使い、state は bootstrap で作った S3 バケット（暗号化・バージョニング有効）に置いてください。
 - **CPU はバースト型です**。ビルドを長時間回すと遅くなります。Lightsail コンソールで CPU バースト残量のアラームを設定してください。
 - **`bundle_id` は実在を確認してください**: `aws lightsail get-bundles --query 'bundles[?isActive].[bundleId,price,ramSizeInGb,cpuCount]' --output table`
 - **自動スナップショットの対象**: 追加ディスクが含まれるかは未確認です。`/data` は Git に push するか、ディスクのスナップショットを別に取る運用にしてください。
