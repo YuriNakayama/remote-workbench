@@ -39,7 +39,7 @@ terraform apply
 terraform output next_steps
 ```
 
-foundation の state は自身が作った S3 バケット（`bootstrap/terraform.tfstate`。キー名は旧名のまま）に置いています。バケット名にはアカウント ID が含まれるため、公開リポジトリに書かず `backend.hcl` で渡します。
+foundation の state は自身が作った S3 バケット（`foundation/terraform.tfstate`）に置いています。バケット名にはアカウント ID が含まれるため、公開リポジトリに書かず `backend.hcl` で渡します。
 
 - **IAM ユーザーの権限**：Lightsail、Budgets、自分の環境の state（`<env>/` 配下）の読み書きだけです。IAM の権限は持たないので、自分の権限を広げることはできません。
 - **アクセスキー**：state に平文で残るのを避けるため、Terraform では作りません。`next_steps` の出力に従って CLI で発行し、`aws configure --profile remote-workbench-dev` で登録してください。

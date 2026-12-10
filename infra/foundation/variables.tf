@@ -26,6 +26,6 @@ variable "tags" {
   default = {
     Project   = "remote-workbench"
     ManagedBy = "terraform"
-    Stack     = "bootstrap"
+    Stack     = "foundation"
   }
 }

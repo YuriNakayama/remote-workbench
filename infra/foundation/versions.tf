@@ -13,7 +13,7 @@ terraform {
   # まっさらなアカウントで作り直すときは、このブロックをコメントアウトしてローカル state で
   # 一度 apply し、戻してから terraform init -migrate-state -backend-config=backend.hcl
   backend "s3" {
-    key          = "bootstrap/terraform.tfstate"
+    key          = "foundation/terraform.tfstate"
     region       = "ap-northeast-1"
     use_lockfile = true
   }
