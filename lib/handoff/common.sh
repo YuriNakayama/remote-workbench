@@ -42,26 +42,56 @@ mtime() { if stat -c %Y "$1" >/dev/null 2>&1; then stat -c %Y "$1"; else stat -f
 # shellcheck disable=SC2034  # workspace.sh で使う
 if command -v sha256sum >/dev/null 2>&1; then SHA256_CMD=(sha256sum); else SHA256_CMD=(shasum -a 256); fi
 
-# プロジェクト名は root 直下のディレクトリ名。rsync や tmux で困らない文字に限る
+# 移す単位（以下「プロジェクト」）は、root からの相対パスで表す（例: 03_carrier、99_temp/test）。
+# 日本語は使えるが、空白や、シェル・rsync で意味を持つ文字は使えない
 check_project_name() {
-  case "$1" in
-    ''|.|..|*/*) die "invalid project name: '$1'" ;;
+  case "/$1/" in
+    //|*/../*|*/./*|///*) die "invalid project path: '$1'" ;;
   esac
-  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9._-]+$' || die "project name must match [A-Za-z0-9._-]+: '$1'"
+  if printf '%s' "$1" | LC_ALL=C grep -q '[[:space:][:cntrl:]'"'"'"\\$`*?:;|&<>(){}[]'; then
+    die "project path must not contain spaces or any of '\"\\$\`*?:;|&<>(){}[]: '$1'"
+  fi
 }
 
-# cwd から、root 直下のプロジェクト名を返す
-project_of_dir() {
-  local dir="$1" root="$HANDOFF_ROOT"
+# dir を含む「移す単位」を、root からの相対パスで返す。
+# git リポジトリの中ならリポジトリの最上位、そうでなければ dir そのもの。root 自体は移せない
+unit_of_dir() {
+  local dir="${1%/}" root="$HANDOFF_ROOT" top
   case "$dir/" in
-    "$root"/*/*) ;;
+    "$root"/?*) ;;
     *) return 1 ;;
   esac
-  local rest="${dir#"$root"/}"
-  printf '%s\n' "${rest%%/*}"
+  top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$top" ]; then
+    # git は実体のパスを返すので、root も実体のパスにして比べる
+    local proot
+    proot="$(cd "$root" 2>/dev/null && pwd -P)"
+    case "$top/" in
+      "$root"/?*) dir="$top" ;;
+      "$proot"/?*) dir="$root/${top#"$proot"/}" ;;
+    esac
+  fi
+  printf '%s\n' "${dir#"$root"/}"
 }
 
-tmux_name() { printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '_'; }
+# 絶対パスか root からの相対パスを、root からの相対パスにする（無ければ失敗）
+rel_of_path() {
+  local p="${1%/}"
+  case "$p" in
+    "$HANDOFF_ROOT"/?*) p="${p#"$HANDOFF_ROOT"/}" ;;
+    /*) return 1 ;;
+  esac
+  [ -n "$p" ] && [ -d "$HANDOFF_ROOT/$p" ] || return 1
+  printf '%s\n' "$p"
+}
+
+# 英数字以外を 1 文字ずつ置き換える（日本語も 1 文字が 1 つ）
+char_subst() { printf '%s' "$1" | perl -CS -pe "s/[^A-Za-z0-9$2]/$3/g"; }
+
+tmux_name() { char_subst "$1" '_-' '_'; }
+
+# マニフェストなどのファイル名に使う形（/ を %2F に）
+state_key() { printf '%s' "$1" | sed 's|/|%2F|g'; }
 
 need_remote() {
   [ "$HANDOFF_SIDE" = mac ] || die "this command runs on the Mac (this side is $HANDOFF_SIDE)"

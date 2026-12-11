@@ -4,7 +4,7 @@
 
 agent_projects_dir() { printf '%s/projects\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
 
-agent_encode_cwd() { printf '%s' "$1" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g'; }
+agent_encode_cwd() { char_subst "$1" '' '-'; }
 
 agent_session_dir() { printf '%s/%s\n' "$(agent_projects_dir)" "$(agent_encode_cwd "$1")"; }
 
@@ -30,12 +30,12 @@ agent_current_session() {
   fi
 }
 
-# セッション ID から、そのセッションの cwd を返す
+# セッション ID から、そのセッションの最後の cwd を返す（移した後は、移した先の cwd になる）
 agent_cwd_of() {
   local f
   for f in "$(agent_projects_dir)"/*/"$1".jsonl; do
     [ -f "$f" ] || continue
-    { grep -m1 '"cwd":"' "$f" || true; } | jq -r '.cwd // empty'
+    { grep '"cwd":"' "$f" || true; } | tail -1 | jq -r '.cwd // empty'
     return 0
   done
   return 1
@@ -50,31 +50,33 @@ agent_session_title() {
     | jq -rs '(map(select(.type == "custom-title")) | last | .customTitle) // (map(select(.type == "ai-title")) | last | .aiTitle) // empty'
 }
 
-# セッション名から「ID<TAB>cwd」を返す。最後に更新されたものを優先する
+# セッション名から「ID<TAB>cwd」を、新しい順にすべて返す
 agent_find_by_name() {
   local name="$1" f id cwd
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     grep -qF "$name" "$f" || continue
     id="$(basename "$f" .jsonl)"
-    cwd="$({ grep -m1 '"cwd":"' "$f" || true; } | jq -r '.cwd // empty')"
+    cwd="$({ grep '"cwd":"' "$f" || true; } | tail -1 | jq -r '.cwd // empty')"
     [ -n "$cwd" ] || continue
     if [ "$(agent_session_title "$cwd" "$id")" = "$name" ]; then
       printf '%s\t%s\n' "$id" "$cwd"
-      return 0
     fi
   done <<EOF
-$(ls -t "$(agent_projects_dir)"/*/*.jsonl 2>/dev/null)
+$(command ls -t "$(agent_projects_dir)"/*/*.jsonl 2>/dev/null)
 EOF
-  return 1
 }
 
-# 会話記録が最後に更新されてからの秒数
+# 最後の会話（時刻付きの記録）からの秒数。名前の付与や Remote Control の接続で書き足される
+# 時刻なしの記録は数えない。時刻付きの記録が無ければファイルの更新時刻を使う
 agent_idle_age() {
-  local f
+  local f last
   f="$(agent_transcript "$1" "$2")"
   [ -f "$f" ] || { echo 0; return 1; }
-  echo $(( $(date +%s) - $(mtime "$f") ))
+  last="$(tail -n 300 "$f" | jq -r 'select(.timestamp != null) | .timestamp' 2>/dev/null | tail -1 \
+    | sed -E 's/\.[0-9]+Z$/Z/' | jq -Rr 'fromdateiso8601? // empty' 2>/dev/null || true)"
+  [ -n "$last" ] || last="$(mtime "$f")"
+  echo $(( $(date +%s) - last ))
 }
 
 agent_bin() {

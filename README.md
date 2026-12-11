@@ -74,7 +74,7 @@ apply 後の初回ログインやエージェント起動の手順、注意点�
 
 ## セッションの引き継ぎ（handoff）
 
-作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。転送は必ず Mac が行い、秘密情報（`.env`、tfstate、tfvars、鍵など）は送りません。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
+作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。移すのは、git リポジトリの中ならリポジトリ全体、そうでなければセッションを開いたフォルダです（`~/project` の下ならどの深さでもよい）。転送は必ず Mac が行い、秘密情報（`.env`、tfstate、tfvars、鍵など）は送りません。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
 
 ```bash
 bin/handoff install            # Mac に入れる（~/.local/bin/handoff、設定、ガードのフック）

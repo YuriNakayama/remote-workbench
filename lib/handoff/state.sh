@@ -1,11 +1,22 @@
 # shellcheck shell=bash
 # 持ち主の記録（マニフェスト）と、移動の依頼。
-# マニフェスト: $HANDOFF_STATE_DIR/<project>.json
+# マニフェスト: $HANDOFF_STATE_DIR/<project の / を %2F にしたもの>.json
 # 転送時のハッシュ一覧: $HANDOFF_STATE_DIR/<project>.files.sha256
 # 依頼（開発機側）: $HANDOFF_STATE_DIR/requests/<session id>.json
 
-manifest_path() { printf '%s/%s.json\n' "$HANDOFF_STATE_DIR" "$1"; }
-hashes_path() { mkdir -p "$HANDOFF_STATE_DIR"; printf '%s/%s.files.sha256\n' "$HANDOFF_STATE_DIR" "$1"; }
+manifest_path() { printf '%s/%s.json\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
+hashes_path() { mkdir -p "$HANDOFF_STATE_DIR"; printf '%s/%s.files.sha256\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
+
+# dir から root に向かって遡り、マニフェストのある最初のプロジェクトを返す
+manifest_of_dir() {
+  local d="${1%/}" rel
+  while :; do
+    case "$d/" in "$HANDOFF_ROOT"/?*) ;; *) return 1 ;; esac
+    rel="${d#"$HANDOFF_ROOT"/}"
+    if [ -f "$(manifest_path "$rel")" ]; then printf '%s\n' "$rel"; return 0; fi
+    d="$(dirname "$d")"
+  done
+}
 
 # manifest_get <project> <field>。無ければ空
 manifest_get() {

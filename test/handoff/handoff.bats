@@ -52,9 +52,82 @@ on_devbox() {
   (cd "$1" && shift && env HOME="$HANDOFF_REMOTE_HOME" HANDOFF_SIDE=devbox HANDOFF_ROOT="$HANDOFF_REMOTE_ROOT" "$@")
 }
 
-@test "cwd is encoded like Claude Code" {
+@test "cwd is encoded like Claude Code (one dash per character, Japanese included)" {
   run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /data/work/03_carrier"
   [ "$output" = "-data-work-03-carrier" ]
+  run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /Users/u/project/99_temp/テスト用"
+  [ "$output" = "-Users-u-project-99-temp-----" ]
+}
+
+@test "a folder below the top level is moved on its own" {
+  N="$HANDOFF_ROOT/99_temp/test"
+  mkdir -p "$N" "$HANDOFF_ROOT/99_temp/other"
+  echo 'keep me on the mac' > "$HANDOFF_ROOT/99_temp/other/x.txt"
+  echo 'nested' > "$N/a.txt"
+  S3=33333333-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$N" "$S3" "入れ子のセッション"
+  run "$H" push "入れ子のセッション"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project: 99_temp/test"* ]]
+  [ -f "$HANDOFF_REMOTE_ROOT/99_temp/test/a.txt" ]
+  [ ! -e "$HANDOFF_REMOTE_ROOT/99_temp/other" ]
+  [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/99_temp/test")/$S3.jsonl" ]
+  # 移した単位の下では、ガードが変更を止める
+  run bash -c "$(declare -f guard_input); guard_input '$N/sub' Write | '$H' guard"
+  [[ "$output" == *deny* ]]
+  # 隣のフォルダは止めない
+  run bash -c "$(declare -f guard_input); guard_input '$HANDOFF_ROOT/99_temp/other' Write | '$H' guard"
+  [ -z "$output" ]
+  echo 'changed' > "$HANDOFF_REMOTE_ROOT/99_temp/test/a.txt"
+  run "$H" pull "99_temp/test"
+  [ "$status" -eq 0 ]
+  grep -q changed "$N/a.txt"
+}
+
+@test "a session inside a git repository moves the whole repository" {
+  G="$HANDOFF_ROOT/repo"
+  mkdir -p "$G/sub"
+  git -C "$G" init -q
+  echo 'top' > "$G/top.txt"
+  S4=44444444-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$G/sub" "$S4" "サブフォルダのセッション"
+  run "$H" push "サブフォルダのセッション"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project: repo"* ]]
+  [ -f "$HANDOFF_REMOTE_ROOT/repo/top.txt" ]
+  [ -d "$HANDOFF_REMOTE_ROOT/repo/.git" ]
+  [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/repo/sub")/$S4.jsonl" ]
+}
+
+@test "a Japanese folder name is handled" {
+  J="$HANDOFF_ROOT/99_temp/テスト用"
+  mkdir -p "$J"
+  echo 'ja' > "$J/a.txt"
+  S5=55555555-2222-3333-4444-555555555555
+  d="$HOME/.claude/projects/-$(printf '%s' "${J#/}" | perl -CS -pe 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$d"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s"}\n{"type":"custom-title","customTitle":"日本語フォルダ","sessionId":"%s"}\n' "$J" "$S5" "$S5" > "$d/$S5.jsonl"
+  run "$H" push "日本語フォルダ"
+  [ "$status" -eq 0 ]
+  [ -f "$HANDOFF_REMOTE_ROOT/99_temp/テスト用/a.txt" ]
+  rd="$HANDOFF_REMOTE_HOME/.claude/projects/-$(printf '%s' "${HANDOFF_REMOTE_ROOT#/}/99_temp/テスト用" | perl -CS -pe 's/[^A-Za-z0-9]/-/g')"
+  [ -f "$rd/$S5.jsonl" ]
+}
+
+@test "a session opened in the root itself is refused" {
+  S6=66666666-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$HANDOFF_ROOT" "$S6" "直下のセッション"
+  run "$H" push "直下のセッション"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot be moved"* ]]
+}
+
+@test "idle is judged by the last timestamped record, not by the file time" {
+  f="$HOME/.claude/projects/$(enc "$LD")/$SID.jsonl"
+  printf '{"type":"assistant","timestamp":"2020-01-01T00:00:00.000Z"}\n{"type":"bridge-session"}\n' >> "$f"
+  touch "$f"
+  HANDOFF_IDLE_SEC=3600 run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
 }
 
 @test "push --dry-run reports and changes nothing" {
