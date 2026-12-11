@@ -1,0 +1,16 @@
+# handoff の設定（Mac 側）。~/.config/workbench/handoff.conf に置く。シェルの変数として読む。
+# 開発機側は `handoff install-remote` が自動で書く。
+
+# 開発機の ~/.ssh/config の Host 名
+HANDOFF_REMOTE_HOST=
+# プロジェクトを置く場所（Mac / 開発機）
+HANDOFF_ROOT="$HOME/project"
+HANDOFF_REMOTE_ROOT=/data/work
+# エージェント（lib/handoff/agents/<名前>.sh）
+HANDOFF_AGENT=claude
+# 再開時に足す引数（例: --permission-mode auto）
+HANDOFF_AGENT_ARGS=
+# 会話記録がこの秒数更新されなければ、止まっているとみなす
+HANDOFF_IDLE_SEC=30
+# 開発機の依頼を見に行く間隔（秒）
+HANDOFF_WATCH_INTERVAL=30

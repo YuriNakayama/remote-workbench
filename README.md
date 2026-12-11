@@ -29,6 +29,11 @@
 ```
 .
 ├── README.md
+├── bin/handoff         # セッションを Mac と開発機のあいだで移すコマンド（docs/design/session-handoff.md）
+├── lib/handoff/        # handoff の本体（作業ツリーの同期、持ち主の記録、エージェントごとのアダプタ）
+├── config/             # handoff の設定の例
+├── test/handoff/       # handoff のテスト（bats）
+├── docs/design/        # 設計文書
 └── infra/
     ├── foundation/     # 全環境の土台。tfstate 用バケットと各環境の実行用 IAM ユーザー（管理者が最初に 1 回だけ実行）
     ├── environment/
@@ -66,6 +71,24 @@ terraform apply
 ```
 
 apply 後の初回ログインやエージェント起動の手順、注意点は [infra/README.md](infra/README.md) を参照してください。
+
+## セッションの引き継ぎ（handoff）
+
+作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。転送は必ず Mac が行い、秘密情報（`.env`、tfstate、tfvars、鍵など）は送りません。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
+
+```bash
+bin/handoff install            # Mac に入れる（~/.local/bin/handoff、設定、ガードのフック）
+# ~/.config/workbench/handoff.conf の HANDOFF_REMOTE_HOST に、開発機の SSH の Host 名を書く
+handoff install-remote         # 開発機に入れる（本体、設定、ガードのフック、/handoff スキル）
+handoff control start          # Mac に操作用セッション「workbench」とウォッチャーを立てる（スマホから頼むとき）
+
+handoff push 03_carrier --dry-run   # 何を送るか確かめる
+handoff push 03_carrier             # Mac → 開発機
+handoff pull 03_carrier             # 開発機 → Mac
+handoff status
+```
+
+Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats test/handoff` で実行します。
 
 ## 費用の目安（月額・USD）
 
