@@ -57,14 +57,34 @@ list_files() {
 }
 
 # 秘密情報を走査する。当たりがあれば「ファイル:行」を出して 1 を返す
+# .handoffallow に書いたファイルの当たりは無視する（ファイルは送る）
 scan_secrets() {
   local dir="$1" hits
   hits="$(cd "$dir" && list_files "$dir" | grep -v '^\.git/' | tr '\n' '\0' \
     | { xargs -0 grep -nIHE "${HANDOFF_SECRET_PATTERNS[@]}" 2>/dev/null || true; } | cut -d: -f1,2)"
+  if [ -n "$hits" ] && [ -f "$dir/.handoffallow" ]; then
+    hits="$(printf '%s\n' "$hits" | filter_allowed "$dir/.handoffallow")"
+  fi
   if [ -n "$hits" ]; then
     printf '%s\n' "$hits"
     return 1
   fi
+}
+
+# .handoffallow に書いたパス（glob 可）の当たりを除く。テストのダミー鍵や、走査パターンの定義など
+filter_allowed() {
+  local allow="$1" hit file pat ok
+  while IFS= read -r hit; do
+    [ -n "$hit" ] || continue
+    file="${hit%:*}"
+    ok=0
+    while IFS= read -r pat; do
+      case "$pat" in ''|'#'*) continue ;; esac
+      # shellcheck disable=SC2254
+      case "$file" in $pat) ok=1; break ;; esac
+    done < "$allow"
+    [ "$ok" = 1 ] || printf '%s\n' "$hit"
+  done
 }
 
 # 転送対象のハッシュ一覧（パスで整列）。衝突の検出に使う

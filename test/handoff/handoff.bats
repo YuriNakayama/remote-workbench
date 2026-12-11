@@ -106,6 +106,20 @@ on_devbox() {
   [ ! -e "$RD/local.cfg" ]
 }
 
+@test ".handoffallow sends a file but ignores its scan hits" {
+  mkdir -p "$LD/tests"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tests/fake.py"
+  printf '# dummy keys\ntests/*.py\n' > "$LD/.handoffallow"
+  run "$H" push "$P"
+  [ "$status" -eq 0 ]
+  [ -f "$RD/tests/fake.py" ]
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$RD/real.cfg"
+  run "$H" pull "$P"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"real.cfg:1"* ]]
+  [[ "$output" != *"fake.py"* ]]
+}
+
 @test "push refuses a session that is still active" {
   HANDOFF_IDLE_SEC=3600 run "$H" push "$P"
   [ "$status" -eq 1 ]

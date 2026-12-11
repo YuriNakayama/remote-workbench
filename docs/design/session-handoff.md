@@ -141,6 +141,7 @@ Claude Code の PreToolUse フックで、cwd のプロジェクトのマニフ�
 - rsync の除外は**配列か、直接書いた `--exclude`** で渡す。zsh で引用符なしの変数に入れると分割されず、除外が効かない（03_carrier で tfstate を誤って送った原因）。スクリプトは bash で書き、`"${EXCLUDES[@]}"` で渡す
 - 組み込みの除外リスト（外せない）: `*.tfstate*`, `.terraform/`, `*.tfvars`（`*.example` は除く）, `backend.hcl`, `.env*`, `*.pem`, `id_*`, `kaggle.json`, `.aws/`, `.DS_Store`
 - プロジェクトごとの追加除外は `.handoffignore`（rsync の `--exclude-from`）
+- 送るが走査の当たりは無視するファイルは `.handoffallow`（1 行 1 パス、glob 可）。テストのダミー鍵や、走査パターンの定義そのものに使う
 - 走査パターン: AWS のアクセスキー（`AKIA`・`ASIA`）、`aws_secret_access_key`、`tskey-`、`sk-ant-`（例示の短い `xxxxx` は除く）、GitHub・Slack のトークン、`-----BEGIN .* PRIVATE KEY-----`。12 桁の数字列は誤検知が多いので入れていない。当たれば中断し、該当ファイルと行番号だけを示す（値は表示しない）
 - 削除の反映（`--delete`）は使わない。移し元で消したファイルは移し先に残る
 - `.git` も送る。ブランチや未コミットの変更ごと移せる
