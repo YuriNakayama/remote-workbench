@@ -23,7 +23,7 @@ infra/
 | `aws_lightsail_instance_public_ports` | 開けるのは Tailscale 用 UDP 41641 と、ブラウザ SSH 用の 22（Lightsail コンソールからのみ）だけ |
 | `aws_budgets_budget` | `budget_email` を設定したときだけ作る。AWS アカウント全体の月額予算アラート |
 
-初回起動スクリプト（本体は `module/devbox/templates/devbox-init.sh.tftpl`）で入るもの: 開発ユーザー、Docker、gh、Tailscale（`--ssh` 付き）、Claude Code、スワップ 4GB、自動セキュリティ更新、データディスクの mount、エージェント起動補助 `agent-start`。
+初回起動スクリプト（本体は `module/devbox/templates/devbox-init.sh.tftpl`）で入るもの: 開発ユーザー、Docker、gh、Node.js（LTS）、uv、Kaggle CLI、Tailscale（`--ssh` 付き）、Claude Code、スワップ 4GB、自動セキュリティ更新、データディスクの mount、エージェント起動補助 `agent-start`。
 
 ## 使い方
 

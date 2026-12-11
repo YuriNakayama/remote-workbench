@@ -57,6 +57,15 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubc
 apt-get update
 apt-get install -y gh
 
+# ---- Node.js（NodeSource の LTS。プロジェクトのフックや npm 系ツール用） -----
+NODE_MAJOR=26
+curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+chmod a+r /etc/apt/keyrings/nodesource.gpg
+echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" \
+  > /etc/apt/sources.list.d/nodesource.list
+apt-get update
+apt-get install -y nodejs
+
 # ---- Tailscale ----------------------------------------------------------
 curl -fsSL https://tailscale.com/install.sh | sh
 %{ if tailscale_auth_key != "" ~}
@@ -136,5 +145,9 @@ systemctl start --no-block devbox-data-disk.service
 
 # ---- Claude Code（開発ユーザーにネイティブインストール） -------------------
 sudo -iu "$DEV_USER" bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+
+# ---- uv と Kaggle CLI（開発ユーザーに入れる。kaggle は six の宣言漏れを補う） ----
+sudo -iu "$DEV_USER" bash -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+sudo -iu "$DEV_USER" bash -c '"$HOME/.local/bin/uv" tool install --with six kaggle'
 
 echo "devbox init finished"
