@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # アプリ方式（compact で引き継ぐ）のテスト。開発機を同じ機械の別 HOME に見立て、
 # claude コマンドは compact の結果を書く偽物に置き換える。
-# 実行: bats test/handoff
+# 実行: bats handoff/test（リポジトリの直下から）
 
 setup() {
-  REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   H="$REPO/bin/handoff"
   T="$(mktemp -d)"
   export HOME="$T/machome"

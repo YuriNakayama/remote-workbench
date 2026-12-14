@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # handoff: エージェントのセッションを Mac と開発機のあいだで移す。
-# 設計: docs/design/session-handoff.md
+# 設計: references/design.md
 set -euo pipefail
 
 # シンボリックリンク越しでも、本体の場所から lib を探す
@@ -12,18 +12,18 @@ while [ -L "$_src" ]; do
 done
 HANDOFF_HOME="$(cd -P "$(dirname "$_src")/.." && pwd)"
 HANDOFF_BIN="$HANDOFF_HOME/bin/handoff"
-LIB="$HANDOFF_HOME/lib/handoff"
+LIB="$HANDOFF_HOME/lib"
 
-# shellcheck source=../lib/handoff/common.sh
+# shellcheck source=../lib/common.sh
 . "$LIB/common.sh"
-# shellcheck source=../lib/handoff/workspace.sh
+# shellcheck source=../lib/workspace.sh
 . "$LIB/workspace.sh"
-# shellcheck source=../lib/handoff/state.sh
+# shellcheck source=../lib/state.sh
 . "$LIB/state.sh"
-# shellcheck source=../lib/handoff/app.sh
+# shellcheck source=../lib/app.sh
 . "$LIB/app.sh"
 [ -f "$LIB/agents/$HANDOFF_AGENT.sh" ] || die "unknown agent: $HANDOFF_AGENT"
-# shellcheck source=../lib/handoff/agents/claude.sh
+# shellcheck source=../lib/agents/claude.sh
 . "$LIB/agents/$HANDOFF_AGENT.sh"
 
 usage() {
@@ -837,8 +837,8 @@ setup_gaps() {
     *) printf 'ssh\tcannot reach %s (is Tailscale on and the devbox running?)\n' "$HANDOFF_REMOTE_HOST"; return 0 ;;
   esac
   if [ "$HANDOFF_REMOTE_HOST" != local ]; then
-    lsum="$(cat "$HANDOFF_HOME/bin/handoff" "$HANDOFF_HOME"/lib/handoff/*.sh | cksum)"
-    rsum="$(remote 'd=$HOME/.local/share/workbench/handoff; cat "$d/bin/handoff" "$d"/lib/handoff/*.sh 2>/dev/null | cksum')"
+    lsum="$(cat "$HANDOFF_HOME/bin/handoff" "$HANDOFF_HOME"/lib/*.sh | cksum)"
+    rsum="$(remote 'd=$HOME/.local/share/workbench/handoff; cat "$d/bin/handoff" "$d"/lib/*.sh 2>/dev/null | cksum')"
   fi
   [ "${lsum:-}" = "${rsum:-}" ] || printf 'install\thandoff on the devbox is missing or older than the Mac\n'
   [ "$(cmd__allow --check)" = ok ] || printf 'allow\tpermission rules for handoff are missing on the Mac\n'

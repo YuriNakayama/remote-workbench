@@ -6,7 +6,7 @@ HANDOFF_REMOTE_HOST=
 # プロジェクトを置く場所（Mac / 開発機）
 HANDOFF_ROOT="$HOME/project"
 HANDOFF_REMOTE_ROOT=/data/work
-# エージェント（lib/handoff/agents/<名前>.sh）
+# エージェント（lib/agents/<名前>.sh）
 HANDOFF_AGENT=claude
 # 再開時に足す引数（例: --permission-mode auto）
 HANDOFF_AGENT_ARGS=

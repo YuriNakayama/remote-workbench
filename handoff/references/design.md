@@ -72,19 +72,26 @@ Mac のデスクトップアプリで進めている会話を、一言で開発�
 
 ## 4. 構成
 
+handoff は、リポジトリ remote-workbench の直下の `handoff/` を正本とするスキルとして置く。ハブ（`~/project/98_skills/skills/global/handoff/`）には、そのコピーを置いて配る。
+
 ```
-bin/handoff                   # 入口（bash）
-lib/handoff/
-  ├── common.sh               # 設定読み込み、ログ、SSH 実行
-  ├── workspace.sh            # 作業ツリーの同期（rsync）と秘密情報の走査
-  ├── state.sh                # 持ち主の記録（マニフェスト）と依頼
-  ├── app.sh                  # アプリ方式（push --via app、受け取り箱、session-start）
-  └── agents/
-      ├── claude.sh           # Claude Code アダプタ
-      └── codex.sh            # 将来の Codex アダプタ
-config/handoff.conf.example   # 設定の例（実ファイルは ~/.config/workbench/handoff.conf。git 管理外）
-test/handoff/handoff.bats     # テスト（開発機を同じ機械の別 HOME に見立てる）
-test/handoff/app.bats         # アプリ方式のテスト（claude コマンドは偽物に置き換える）
+handoff/
+  ├── SKILL.md                # /handoff スキルの手順書
+  ├── bin/handoff             # 入口（bash）
+  ├── lib/
+  │   ├── common.sh           # 設定読み込み、ログ、SSH 実行
+  │   ├── workspace.sh        # 作業ツリーの同期（rsync）と秘密情報の走査
+  │   ├── state.sh            # 持ち主の記録（マニフェスト）と依頼
+  │   ├── app.sh              # アプリ方式（push --via app、受け取り箱、session-start）
+  │   ├── devbox-tools.sh     # 開発機に terraform・aws・runpodctl を入れる（setup / creds から使う）
+  │   └── agents/
+  │       ├── claude.sh       # Claude Code アダプタ
+  │       └── codex.sh        # 将来の Codex アダプタ
+  ├── config/handoff.conf.example   # 設定の例（実ファイルは ~/.config/workbench/handoff.conf。git 管理外）
+  ├── references/design.md    # この設計書
+  └── test/
+      ├── handoff.bats        # テスト（開発機を同じ機械の別 HOME に見立てる）
+      └── app.bats            # アプリ方式のテスト（claude コマンドは偽物に置き換える）
 ```
 
 ### コマンド

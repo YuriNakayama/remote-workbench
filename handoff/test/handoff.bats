@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # handoff のテスト。開発機を同じ機械の別 HOME に見立てる（HANDOFF_REMOTE_HOST=local）。
-# 実行: bats test/handoff
+# 実行: bats handoff/test（リポジトリの直下から）
 
 setup() {
-  REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   H="$REPO/bin/handoff"
   T="$(mktemp -d)"
   export HOME="$T/machome"
@@ -53,9 +53,9 @@ on_devbox() {
 }
 
 @test "cwd is encoded like Claude Code (one dash per character, Japanese included)" {
-  run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /data/work/03_carrier"
+  run bash -c ". '$REPO/lib/common.sh'; . '$REPO/lib/agents/claude.sh'; agent_encode_cwd /data/work/03_carrier"
   [ "$output" = "-data-work-03-carrier" ]
-  run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /Users/u/project/99_temp/テスト用"
+  run bash -c ". '$REPO/lib/common.sh'; . '$REPO/lib/agents/claude.sh'; agent_encode_cwd /Users/u/project/99_temp/テスト用"
   [ "$output" = "-Users-u-project-99-temp-----" ]
 }
 

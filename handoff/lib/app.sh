@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # アプリ方式: 公式の compact をかけた写しを送り、開発機の新しいセッション（デスクトップアプリの
-# SSH 接続で開く）に、SessionStart フックで要約を読み込ませる。設計: docs/design/session-handoff.md
+# SSH 接続で開く）に、SessionStart フックで要約を読み込ませる。設計: references/design.md
 #
 # 受け取り箱（開発機）: $HANDOFF_STATE_DIR/inbox/<project の / を %2F にしたもの>/
 #   transcript.jsonl  compact をかけた写しの会話記録（全文。検索用も兼ねる）
