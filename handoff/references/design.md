@@ -318,9 +318,9 @@ inbox/<key>/
 
 ## 9. 会話記録とパスの違い
 
-Mac の `/Users/user/project/X` と開発機の `/data/work/X` は、パスが違う。
+Mac の `~/project/<X>` と開発機の `/data/work/<X>` は、パスが違う。
 
-- 開発機には、Mac のプロジェクトの場所と同じパス（`/Users/user/project`）から `/data/work` へのシンボリックリンクを作る。`.env` に書かれた絶対パスや、git ワークツリーの `.git` ファイルにある Mac のパスが、開発機でもそのまま通る。新しく作る開発機では初回起動の処理が作り（Terraform の `mac_project_root`）、今ある開発機には `handoff install-remote` が作る（`sudo` が要る）
+- 開発機には、Mac のプロジェクトの場所と同じパス（`/Users/<you>/project`）から `/data/work` へのシンボリックリンクを作る。`.env` に書かれた絶対パスや、git ワークツリーの `.git` ファイルにある Mac のパスが、開発機でもそのまま通る。新しく作る開発機では初回起動の処理が作り（Terraform の `mac_project_root`）、今ある開発機には `handoff install-remote` が作る（`sudo` が要る）
 - 作業場所は従来どおり `/data/work/X` を使う
 
 - Claude Code は cwd の英数字以外を 1 文字ずつ `-` に置き換えたディレクトリに記録を置く（日本語も 1 文字が `-` 1 つ。例: `99_temp/テスト用` → `-99-temp-----`）。tmux 方式のアダプタは、移した先の cwd からこの名前を作り、記録を置く
@@ -389,7 +389,7 @@ Mac の `/Users/user/project/X` と開発機の `/data/work/X` は、パスが�
    - 秘密情報と作業データも送り、キャッシュだけを除く（6 章）
    - 削除の反映と退避、大きさ・更新時刻による衝突の検出、`--large`
    - キャッシュの作り直し（`_prepare`）
-   - 開発機の `/Users/user/project` → `/data/work` のシンボリックリンク
+   - 開発機の `/Users/<you>/project` → `/data/work` のシンボリックリンク
    - 実機で確認したこと（「どちらでも、いつでも引き継いで続けられる」を阻む仮説の検証）
      - 否定できた: 構築途中の Terraform を開発機で続けて apply でき、Mac に戻した後の plan も変更なし。信頼の確認は `handoff trust` で事前に済ませれば出ない。移した後のスマホの接続先は移した先になる（元の Remote Control は自動で切れる）。作業の途中で自分自身を移し、移した先で続けられる。開発機の依頼をウォッチャーが拾って Mac で続けられる。スキル・aws-mcp・claude.ai のコネクタ・CLI は開発機にもそろう
      - 一部成り立つ: Mac に戻した後、デスクトップアプリのセッションは開発機での会話を覚えていない（アプリが移す前の状態を持ち続け、同じ記録に別の流れとして書き足す）。戻した後は Mac の tmux の CLI（Remote Control）で続ける
