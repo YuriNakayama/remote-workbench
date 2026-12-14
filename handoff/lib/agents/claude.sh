@@ -103,3 +103,77 @@ agent_screen_state() {
 }
 
 agent_stop_keys() { tmux send-keys -t "$1" '/exit' Enter; }
+
+# ---------------------------------------------------------------------------
+# アプリ方式（compact で引き継ぐ）
+
+# agent_compact_copy <cwd> <id> <指示>: 会話の写しに公式の compact をかけ、写しの ID を返す。元の会話は変えない
+agent_compact_copy() {
+  local cwd="$1" id="$2" prompt="$3" bin out new before f
+  bin="$(agent_bin)" || return 1
+  before="$(command ls "$(agent_session_dir "$cwd")" 2>/dev/null || true)"
+  out="$(cd "$cwd" && "$bin" -p --resume "$id" --fork-session --output-format json "/compact $prompt" </dev/null)" || return 1
+  new="$(printf '%s' "$out" | jq -r '.session_id // empty' 2>/dev/null || true)"
+  if [ -z "$new" ] || [ "$new" = "$id" ] || [ ! -f "$(agent_transcript "$cwd" "$new")" ]; then
+    # 出力から分からなければ、新しくできた会話記録を探す
+    new=""
+    for f in "$(agent_session_dir "$cwd")"/*.jsonl; do
+      [ -f "$f" ] || continue
+      case "
+$before
+" in *"
+$(basename "$f")
+"*) continue ;; esac
+      new="$(basename "$f" .jsonl)"
+    done
+  fi
+  [ -n "$new" ] || return 1
+  printf '%s\n' "$new"
+}
+
+# agent_has_compact <会話記録>: compact の区切りがあるか
+agent_has_compact() { grep -q '"subtype":"compact_boundary"' "$1"; }
+
+# agent_after_compact <会話記録>: 最後の compact の区切りより後ろの user / assistant / attachment を、
+# 並べ替えず、書き換えずに文字にして出す。区切りが無ければ 1 を返す。
+# 前のセッションの環境を表す attachment（ツール・スキル・MCP の一覧、環境、モデル）は除く。
+# 新しいセッションは開発機の環境で自分の一覧を持つため
+agent_after_compact() {
+  agent_has_compact "$1" || return 1
+  jq -rn '
+    def text_of:
+      if type == "string" then .
+      elif type == "array" then
+        map(
+          if .type == "text" then .text
+          elif .type == "tool_use" then "[tool use: \(.name)] \(.input | tojson)"
+          elif .type == "tool_result" then
+            "[tool result] " + (if (.content | type) == "string" then .content
+                               else ((.content // []) | map(.text? // empty) | join("\n")) end)
+          elif .type == "image" then "[image]"
+          else empty end
+        ) | join("\n")
+      else "" end;
+    [inputs] as $r
+    | ([$r | to_entries[] | select(.value.type == "system" and .value.subtype == "compact_boundary") | .key] | last) as $b
+    | $r[($b + 1):][]
+    | if .type == "user" or .type == "assistant" then
+        (.message.content | text_of) as $t
+        | select($t != "")
+        | "### \(.type)\n\($t)\n"
+      elif .type == "attachment" then
+        select((.attachment.type // "") as $a
+          | ["deferred_tools_delta", "agent_listing_delta", "skill_listing", "mcp_instructions_delta", "environment", "model"]
+          | index($a) | not)
+        | "### attachment (\(.attachment.type // "unknown"))\n\(.attachment | del(.type) | tojson)\n"
+      else empty end
+  ' "$1"
+}
+
+# agent_remove_session <cwd> <id>: 会話記録を消す（送った後の写しの後片付け）
+agent_remove_session() {
+  local d
+  d="$(agent_session_dir "$1")"
+  rm -f "$d/$2.jsonl"
+  rm -rf "${d:?}/$2"
+}

@@ -80,21 +80,35 @@ secret_files() {
   out="$(printf '%s\n' "$files" | secret_names)"
   out="$out
 $(cd "$dir" && printf '%s\n' "$files" | tr '\n' '\0' | { xargs -0 grep -lIE "${HANDOFF_SECRET_PATTERNS[@]}" 2>/dev/null || true; })"
-  if [ -f "$dir/.handoffallow" ]; then out="$(printf '%s\n' "$out" | filter_allowed "$dir/.handoffallow")"; fi
+  out="$(printf '%s\n' "$out" | filter_allowed "$dir" "$(printf '%s\n' "$files" | allow_files)")"
   printf '%s\n' "$out" | { grep -v '^$' || true; } | LC_ALL=C sort -u
 }
 
-# .handoffallow に書いたパス（glob 可）を除く。テストのダミー鍵や、走査パターンの定義など
+# 標準入力のパスのうち、.handoffallow を出す（どの深さのフォルダに置いてもよい）
+allow_files() { { grep -E '(^|/)\.handoffallow$' || true; } | LC_ALL=C sort; }
+
+# filter_allowed <dir> <.handoffallow の一覧>: 標準入力のパス（dir からの相対）のうち、
+# .handoffallow に書いたパス（glob 可）に当たるものを除く。テストのダミー鍵や、走査パターンの定義など。
+# パターンは、その .handoffallow を置いたフォルダからの相対パスで書く。置いたフォルダより下のファイルにだけ効く
 filter_allowed() {
-  local allow="$1" file pat ok
+  local dir="$1" allows="$2" file a adir rel pat ok
   while IFS= read -r file; do
     [ -n "$file" ] || continue
     ok=0
-    while IFS= read -r pat; do
-      case "$pat" in ''|'#'*) continue ;; esac
-      # shellcheck disable=SC2254
-      case "$file" in $pat) ok=1; break ;; esac
-    done < "$allow"
+    while IFS= read -r a; do
+      [ -n "$a" ] && [ -f "$dir/$a" ] || continue
+      adir="$(dirname "$a")"
+      if [ "$adir" = . ]; then rel="$file"
+      else case "$file" in "$adir"/*) rel="${file#"$adir"/}" ;; *) continue ;; esac; fi
+      while IFS= read -r pat; do
+        case "$pat" in ''|'#'*) continue ;; esac
+        # shellcheck disable=SC2254
+        case "$rel" in $pat) ok=1; break ;; esac
+      done < "$dir/$a"
+      [ "$ok" = 1 ] && break
+    done <<EOF
+$allows
+EOF
     [ "$ok" = 1 ] || printf '%s\n' "$file"
   done
 }

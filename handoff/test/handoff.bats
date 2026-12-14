@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
 # handoff のテスト。開発機を同じ機械の別 HOME に見立てる（HANDOFF_REMOTE_HOST=local）。
-# 実行: bats test/handoff
+# 実行: bats handoff/test（リポジトリの直下から）
 
 setup() {
-  REPO="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+  REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
   H="$REPO/bin/handoff"
   T="$(mktemp -d)"
   export HOME="$T/machome"
@@ -53,9 +53,9 @@ on_devbox() {
 }
 
 @test "cwd is encoded like Claude Code (one dash per character, Japanese included)" {
-  run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /data/work/03_carrier"
+  run bash -c ". '$REPO/lib/common.sh'; . '$REPO/lib/agents/claude.sh'; agent_encode_cwd /data/work/03_carrier"
   [ "$output" = "-data-work-03-carrier" ]
-  run bash -c ". '$REPO/lib/handoff/common.sh'; . '$REPO/lib/handoff/agents/claude.sh'; agent_encode_cwd /Users/u/project/99_temp/テスト用"
+  run bash -c ". '$REPO/lib/common.sh'; . '$REPO/lib/agents/claude.sh'; agent_encode_cwd /Users/u/project/99_temp/テスト用"
   [ "$output" = "-Users-u-project-99-temp-----" ]
 }
 
@@ -480,4 +480,51 @@ guard_input() {
   run "$H" setup --check
   [ "$status" -eq 0 ]
   [[ "$output" == *"ready"* ]]
+}
+
+@test ".handoffallow in a subfolder applies to that subfolder only, with paths relative to it" {
+  mkdir -p "$LD/tool/test" "$LD/other"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tool/test/fake.bats"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/other/fake.bats"
+  printf 'test/*.bats\n' > "$LD/tool/.handoffallow"
+  run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"tool/test/fake.bats"* ]]
+  [[ "$output" == *"other/fake.bats"* ]]
+}
+
+@test "allowlist add writes to the nearest .handoffallow, and remove takes it out" {
+  mkdir -p "$LD/tool/test" "$LD/docs"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tool/test/a.bats"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/docs/b.md"
+  printf '# mine\n' > "$LD/tool/.handoffallow"
+  cd "$LD"
+  run "$H" allowlist add tool/test/a.bats docs/b.md
+  [ "$status" -eq 0 ]
+  [ "$(grep -vc '^#' tool/.handoffallow)" = 1 ]
+  grep -qx 'test/a.bats' tool/.handoffallow
+  grep -qx 'docs/b.md' .handoffallow
+  run "$H" allowlist add tool/test/a.bats
+  [[ "$output" == *"already allowed"* ]]
+  run "$H" allowlist show
+  [[ "$output" == *"allow file: tool/.handoffallow"* ]]
+  [[ "$output" != *"  docs/b.md"*"still listed"* ]]
+  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]]
+  run "$H" allowlist remove docs/b.md
+  [ "$status" -eq 0 ]
+  ! grep -qx 'docs/b.md' .handoffallow
+  run "$H" allowlist show
+  [[ "$output" == *"still listed as secrets"*"docs/b.md"* ]]
+  # --in で置き場所を決める
+  run "$H" allowlist add tool/test/a.bats --in tool/test
+  grep -qx 'a.bats' tool/test/.handoffallow
+}
+
+@test "allowlist refuses changes on the side that does not own the project" {
+  "$H" push "$P"
+  mkdir -p "$LD/x"; echo k > "$LD/x/f"
+  cd "$LD"
+  run "$H" allowlist add x/f
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"owned by 'devbox'"* ]]
 }

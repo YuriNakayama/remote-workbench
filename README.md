@@ -29,11 +29,13 @@
 ```
 .
 ├── README.md
-├── bin/handoff         # セッションを Mac と開発機のあいだで移すコマンド（docs/design/session-handoff.md）
-├── lib/handoff/        # handoff の本体（作業ツリーの同期、持ち主の記録、エージェントごとのアダプタ）
-├── config/             # handoff の設定の例
-├── test/handoff/       # handoff のテスト（bats）
-├── docs/design/        # 設計文書
+├── handoff/            # /handoff スキルの正本（コマンド本体、テスト、設計書）。ハブにはこのコピーを置く
+│   ├── SKILL.md
+│   ├── bin/handoff     # セッションを Mac と開発機のあいだで移すコマンド
+│   ├── lib/            # 本体（作業ツリーの同期、持ち主の記録、アプリ方式、エージェントごとのアダプタ）
+│   ├── config/         # 設定の例
+│   ├── references/     # 設計書（design.md）
+│   └── test/           # テスト（bats）
 └── infra/
     ├── foundation/     # 全環境の土台。tfstate 用バケットと各環境の実行用 IAM ユーザー（管理者が最初に 1 回だけ実行）
     ├── environment/
@@ -74,22 +76,28 @@ apply 後の初回ログインやエージェント起動の手順、注意点�
 
 ## セッションの引き継ぎ（handoff）
 
-作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。移すのは、git リポジトリの中ならリポジトリ全体、そうでなければセッションを開いたフォルダです（`~/project` の下ならどの深さでもよい）。転送は必ず Mac が行います。移した先で同じ作業を続けられるよう、秘密情報（`.env`、tfstate、tfvars など）と作業データも送り、キャッシュ（`.venv`、`node_modules` など）は送らずに移した先で作り直します。開発機には `/Users/<you>/project` から `/data/work` へのリンクを作るので、Mac の絶対パスもそのまま通ります。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
+作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。移すのは、git リポジトリの中ならリポジトリ全体、そうでなければセッションを開いたフォルダです（`~/project` の下ならどの深さでもよい）。転送は必ず Mac が行います。移した先で同じ作業を続けられるよう、秘密情報（`.env`、tfstate、tfvars など）と作業データも送り、キャッシュ（`.venv`、`node_modules` など）は送らずに移した先で作り直します。開発機には `/Users/<you>/project` から `/data/work` へのリンクを作るので、Mac の絶対パスもそのまま通ります。設計は [handoff/references/design.md](handoff/references/design.md) にあります。
 
 ```bash
-bin/handoff install            # Mac に入れる（~/.local/bin/handoff、設定、ガードのフック）
+handoff/bin/handoff install    # Mac に入れる（~/.local/bin/handoff、設定、ガードのフック）
 # ~/.config/workbench/handoff.conf の HANDOFF_REMOTE_HOST に、開発機の SSH の Host 名を書く
 handoff setup                  # 最初に一度、自分の端末で: 開発機の準備・認証情報と道具・許可ルール・フォルダの信頼をまとめて済ませる
 handoff setup --check          # 足りないものが無いか確かめるだけ（push / pull は足りなければ移す前に止まる）
+handoff install-remote         # 開発機に入れる（本体、設定、ガードと SessionStart のフック、/handoff スキル）
 handoff control start          # Mac に操作用セッション「workbench」とウォッチャーを立てる（スマホから頼むとき）
 
 handoff push 03_carrier --dry-run   # 何を送るか確かめる
 handoff push 03_carrier             # Mac → 開発機
 handoff pull 03_carrier             # 開発機 → Mac
+handoff allowlist show         # 走査の当たりを一覧に出さないファイル（.handoffallow。どの深さのフォルダにも置ける）
 handoff status
 ```
 
-Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats test/handoff` で実行します。
+デスクトップアプリのまま開発機で続けるときは、アプリ方式（`handoff push --self --via app`）を使います。Mac で会話の写しに公式の compact をかけて開発機へ送り、アプリの SSH 接続で開いた新しいセッションに、開発機の SessionStart フックが要約を読み込ませます。
+
+Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats handoff/test` で実行します。
+
+`handoff/` が `/handoff` スキルの正本です。このリポジトリで開いたセッションでは、`.claude/skills/handoff`（`handoff/` へのシンボリックリンク）から、正本のスキルをそのまま試せます。直したら、ハブ（`~/project/98_skills/skills/global/handoff/`）にコピーし、ハブでコミットしてから配ります。
 
 ## 費用の目安（月額・USD）
 
