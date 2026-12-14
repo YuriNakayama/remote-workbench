@@ -27,8 +27,9 @@ LIB="$HANDOFF_HOME/lib/handoff"
 usage() {
   cat <<'EOF'
 usage:
-  handoff push <folder|session name> [--session ID] [--dry-run]   Mac → 開発機（Mac で実行）
-  handoff push --self [--dry-run]                                 このセッション自身を開発機へ（Mac で実行）
+  handoff push <folder|session name> [--session ID] [--large] [--dry-run]
+                                                                  Mac → 開発機（Mac で実行）
+  handoff push --self [--large] [--dry-run]                       このセッション自身を開発機へ（Mac で実行）
   handoff pull <folder|session name> [--session ID] [--force] [--dry-run]
                                                                   開発機 → Mac（Mac で実行）
   handoff request pull --self                                     このセッション自身を Mac へ戻す依頼を置く（開発機で実行）
@@ -39,9 +40,14 @@ usage:
   handoff control start                                           Mac に操作用セッションとウォッチャーを立てる
   handoff install                                                 Mac に入れる（コマンド、設定、ガードのフック）
   handoff install-remote                                          開発機に入れる（同上とスキル）
+  handoff creds [--check] [--no-tools]                            ホームの認証情報（AWS・RunPod・GitHub・Kaggle）と、それを使うコマンドを開発機にそろえる
+  handoff setup [--check]                                         最初に一度: 開発機の準備・認証情報・道具・許可ルール・フォルダの信頼をまとめて済ませる
+  handoff trust <folder>... [--check]                             移す前に、両側でフォルダを信頼しておく（利用者が答える）
 
 <folder> は移す単位のフォルダ（絶対パスか ~/project からの相対パス）。セッション名から決める場合、
 git リポジトリの中ならリポジトリの最上位、そうでなければセッションを開いたフォルダそのものを移す。
+秘密情報（.env、tfstate など）と作業データも送る。キャッシュ（.venv、node_modules など）は送らず、
+移した先で作り直す。1GB を超える push には --large が要る。
 EOF
 }
 
@@ -49,21 +55,27 @@ EOF
 # 引き継ぎメッセージ
 
 handoff_message() {
-  local from="$1" to="$2" old="$3" new="$4"
-  printf '%s' "【handoff】このセッションは ${from} から ${to} に移動しました。作業場所は ${old} から ${new} に変わりました。これまでの会話に出てくる ${old} のパスは ${new} に読み替えてください。秘密情報（.env、tfstate、tfvars、認証トークンなど）と、node_modules・.venv は移していないので、必要なら用意し直してください。移動はすでに完了しています。直前の作業の続きから再開し、途中だった作業があれば短く報告してください。"
+  local from="$1" to="$2" old="$3" new="$4" P="$5"
+  printf '%s' "【handoff】このセッションは ${from} から ${to} に移動しました。作業場所は ${old} から ${new} に変わりました。これまでの会話に出てくる ${old} のパスは ${new} に読み替えてください。プロジェクトの中のファイルは、秘密情報（.env、tfstate など）と作業データも含めて移っています。キャッシュ（.venv、node_modules など）は移していないので、別のウィンドウで作り直しています（ログ: ~/.local/state/workbench/handoff/prepare/$(state_key "$P").log、最後の行が prepare: done になれば完了）。依存関係が要る作業は、それを確かめてから行ってください。ホームフォルダにある認証情報（~/.aws など）は移していません。移動はすでに完了しています。直前の作業の続きから再開し、途中だった作業があれば短く報告してください。"
 }
 
 # ---------------------------------------------------------------------------
 # 内部コマンド（相手側から呼ぶ。直接使わない）
 
-# _start <dir> <session id> <name> <tmux> <message>
+# _start <dir> <session id> <name> <tmux> <message> [<project>]
+# project を渡すと、同じ tmux の別ウィンドウ（prepare）でキャッシュの作り直しを始める
 cmd__start() {
-  local dir="$1" sid="$2" name="$3" t="$4" msg="$5" cmd state i=0
+  local dir="$1" sid="$2" name="$3" t="$4" msg="$5" P="${6:-}" cmd state i=0 log
   [ -z "$HANDOFF_NO_START" ] || { echo "skipped"; return 0; }
   command -v tmux >/dev/null || die "tmux is not installed"
   if tmux has-session -t "=$t" 2>/dev/null; then die "tmux session '$t' already exists"; fi
   cmd="$(agent_resume_cmd "$name" "$sid")" || die "agent CLI not found"
-  tmux new-session -d -s "$t" -c "$dir" "$cmd"
+  tmux new-session -d -s "$t" -n agent -c "$dir" "$cmd"
+  if [ -n "$P" ]; then
+    log="$HANDOFF_STATE_DIR/prepare/$(state_key "$P").log"
+    mkdir -p "$(dirname "$log")"
+    tmux new-window -d -t "$t:" -n prepare "$(sq "$HANDOFF_BIN") _prepare $(sq "$P") > $(sq "$log") 2>&1"
+  fi
   while [ "$i" -lt "$HANDOFF_START_TIMEOUT" ]; do
     sleep 2; i=$((i + 2))
     state="$(agent_screen_state "$t")"
@@ -83,13 +95,22 @@ cmd__start() {
 
 # _stop <tmux>: エージェントを終了させる
 cmd__stop() {
-  local t="$1" i=0 pc
+  local t="$1" i=0 pc w="$1"
   tmux has-session -t "=$t" 2>/dev/null || { echo "not-running"; return 0; }
-  agent_stop_keys "$t"
+  # エージェントのウィンドウ（以前の版で作ったものは名前が無いので、セッションそのもの）
+  if tmux list-windows -t "=$t" -F '#W' 2>/dev/null | grep -qx agent; then w="$t:agent"; fi
+  case "$(agent_screen_state "$w")" in
+    trust|menu)
+      # 確認プロンプトにキーを送ると、それに答えてしまう。答えずにウィンドウを閉じる（会話記録は残る）
+      tmux kill-window -t "$w" 2>/dev/null || tmux kill-session -t "=$t" 2>/dev/null || true
+      echo "stopped (closed at a prompt)"; return 0 ;;
+  esac
+  agent_stop_keys "$w"
   while [ "$i" -lt 30 ]; do
     sleep 1; i=$((i + 1))
     tmux has-session -t "=$t" 2>/dev/null || { echo "stopped"; return 0; }
-    pc="$(tmux display-message -p -t "$t" '#{pane_current_command}')"
+    if [ "$w" != "$t" ] && ! tmux list-windows -t "=$t" -F '#W' 2>/dev/null | grep -qx agent; then echo "stopped"; return 0; fi
+    pc="$(tmux display-message -p -t "$w" '#{pane_current_command}')"
     case "$pc" in bash|zsh|sh|-bash|-zsh) echo "stopped"; return 0 ;; esac
   done
   die "agent in tmux session '$t' did not stop"
@@ -98,11 +119,20 @@ cmd__stop() {
 # _idle-age <dir> <session id>
 cmd__idle_age() { agent_idle_age "$1" "$2"; }
 
-# _scan <dir>
-cmd__scan() { scan_secrets "$1"; }
+# _secrets <dir>: 送る秘密情報のファイル名
+cmd__secrets() { secret_files "$1"; }
 
 # _summary <dir>
 cmd__summary() { tree_summary "$1"; }
+
+# _list <dir>: 転送対象の相対パス（整列済み）
+cmd__list() { list_files "$1" | LC_ALL=C sort; }
+
+# _trash <dir> <backup>: 標準入力のパスを退避する
+cmd__trash() { trash_paths "$1" "$2"; }
+
+# _prepare <project>: キャッシュを作り直す
+cmd__prepare() { check_project_name "$1"; prepare_tree "$HANDOFF_ROOT/$1" "$(state_key "$1")"; }
 
 # _manifest <project>: マニフェストを出す（無ければ空）
 cmd__manifest() { local f; f="$(manifest_path "$1")"; [ -f "$f" ] && cat "$f"; return 0; }
@@ -172,10 +202,11 @@ remote_owner() {
 # push: Mac → 開発機
 
 cmd_push() {
-  local target="" sid="" self=0 dry=0
+  local target="" sid="" self=0 dry=0 large=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --self) self=1 ;;
+      --large) large=1 ;;
       --session) sid="$2"; shift ;;
       --dry-run|-n) dry=1 ;;
       -*) die "unknown option: $1" ;;
@@ -187,7 +218,7 @@ cmd_push() {
   [ "$self" = 1 ] || [ -n "$target" ] || die "give a folder or session name, or --self"
   resolve_local_target "$target" "$sid" "$self"
 
-  local ld="$HANDOFF_ROOT/$P" rd="$HANDOFF_REMOTE_ROOT/$P" t lown rown age hits rhome res
+  local ld="$HANDOFF_ROOT/$P" rd="$HANDOFF_REMOTE_ROOT/$P" t lown rown age secrets bytes rhome res ts trash n
   t="$(tmux_name "$P")"
   lown="$(manifest_get "$P" owner)"
   rown="$(remote_owner "$P")"
@@ -203,32 +234,59 @@ cmd_push() {
   echo "session: $SNAME ($SID)"
   echo "from:    mac:$ld"
   echo "to:      devbox:$rd (tmux '$t')"
-  echo "files:   $(tree_summary "$ld")"
-  if ! hits="$(scan_secrets "$ld")"; then
-    echo "secret-like strings found (file:line). Remove them or add the files to .handoffignore:"
-    printf '%s\n' "$hits"
+  echo "files:   $(tree_summary "$ld") (caches such as .venv and node_modules are not sent)"
+  if [ "$(trust_state_remote "$P")" = untrusted ]; then
+    # 移す途中で止まらないよう、移す前に止める（信頼は handoff setup でまとめて済ませる）
+    echo "NOT READY: the devbox has not trusted $P yet, so the agent there would stop at the trust prompt. Run in your own terminal first: handoff setup"
+    [ "$dry" = 1 ] || die "nothing was moved"
+  fi
+  secrets="$(secret_files "$ld")"
+  report_secrets "$secrets"
+  bytes="$(tree_bytes "$ld")"
+  if [ "$bytes" -gt "$HANDOFF_LARGE_BYTES" ] && [ "$large" = 0 ]; then
+    echo "LARGE: $(human_bytes "$bytes") to send (over $(human_bytes "$HANDOFF_LARGE_BYTES")). Add data you can fetch again to .handoffignore, or re-run with --large. Later pushes send only the changes."
+    [ "$dry" = 1 ] && { echo "dry-run: nothing was changed"; return 0; }
     exit 1
   fi
-  echo "secret scan: clean"
   if [ "$dry" = 1 ]; then echo "dry-run: nothing was changed"; return 0; fi
+
+  # 以前の pull で Mac の tmux に再開していたら、それを止める（同じ claude.ai/code の接続先を取り合わないように）
+  if [ "$self" = 0 ] && command -v tmux >/dev/null && tmux has-session -t "=$t" 2>/dev/null; then
+    echo "stopping the Mac copy in tmux '$t': $(cmd__stop "$t")"
+  fi
 
   rhome="$(remote_home)"
   remote "mkdir -p $(sq "$rd") $(sq "$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")")"
-  sync_tree "$ld" "$(rpath "$rd")"
+  ts="$(date +%Y%m%d%H%M%S)"
+  trash="$rhome/.local/state/workbench/handoff/trash/$(state_key "$P")-$ts"
+  sync_tree "$ld" "$(rpath "$rd")" "$trash"
+  # 秘密情報を含むので、本人だけが読めるようにする（rsync が送り元の権限で上書きするので、写した後に）
+  remote "chmod 700 $(sq "$rd")"
+  # Mac で消したファイルは、開発機でも消す（退避してから）
+  n="$(only_in_second <(list_files "$ld" | LC_ALL=C sort) <(remote_handoff _list "$rd") | remote_handoff _trash "$rd" "$trash")"
+  [ "$n" = 0 ] || echo "removed on the devbox: $n files deleted on the Mac (kept in $trash)"
   local sdir rsdir
   sdir="$(agent_session_dir "$SCWD")"
   rsdir="$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")"
   rsync -a "$sdir/$SID.jsonl" "$(rpath "$rsdir")/"
   if [ -d "$sdir/$SID" ]; then rsync -a "$sdir/$SID" "$(rpath "$rsdir")/"; fi
 
-  hash_tree "$ld" > "$(hashes_path "$P")"
+  file_stats "$ld" > "$(stats_path "$P")"
+  rm -f "$(hashes_path "$P")"
   remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
   manifest_set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
 
-  res="$(remote_handoff _start "$rd$SUB" "$SID" "$SNAME" "$t" "$(handoff_message Mac 開発機 "$ld" "$rd")")"
+  res="$(remote_handoff _start "$rd$SUB" "$SID" "$SNAME" "$t" "$(handoff_message Mac 開発機 "$ld" "$rd" "$P")" "$P")"
   echo "moved: $P is now owned by the devbox"
   report_start "$res" devbox "$t" "$SNAME"
   echo "NOTE: if the session on the Mac has Remote Control on, turn it off. Both copies use the same claude.ai/code session, and the Mac copy would keep answering there."
+}
+
+# 送る秘密情報をファイル名で示す（値は出さない）
+report_secrets() {
+  if [ -z "$1" ]; then echo "secrets: none found"; return 0; fi
+  echo "secrets sent with the project ($(printf '%s\n' "$1" | wc -l | tr -d ' ') files, names only):"
+  printf '%s\n' "$1" | sed 's/^/  /'
 }
 
 report_start() {
@@ -274,7 +332,7 @@ cmd_pull() {
 
 cmd_pull_inner() {
   local target="$1" sid="$2" force="$3" dry="$4"
-  local P rman rown SID SNAME SUB t ld rd age waited=0 diffs hits rhome res backup
+  local P rman rown SID SNAME SUB t ld rd age waited=0 diffs rhome res backup trash n
   P="$(manifest_find "$target" 2>/dev/null)" || P="$(rel_of_path "$target" 2>/dev/null)" || P="${target%/}"
   case "$P" in "$HANDOFF_ROOT"/*) P="${P#"$HANDOFF_ROOT"/}" ;; esac
   check_project_name "$P"
@@ -293,11 +351,19 @@ cmd_pull_inner() {
   echo "session: $SNAME ($SID)"
   echo "from:    devbox:$rd (tmux '$t')"
   echo "to:      mac:$ld"
-  echo "files:   $(remote_handoff _summary "$rd")"
+  if [ "$HANDOFF_NO_START" != 1 ] && [ "$(trust_state_local "$P")" = untrusted ]; then
+    echo "NOT READY: the Mac has not trusted $P yet, so the agent here would stop at the trust prompt. Run in your own terminal first: handoff setup"
+    [ "$dry" = 1 ] || die "nothing was moved"
+  fi
+  echo "files:   $(remote_handoff _summary "$rd") (caches such as .venv and node_modules are not sent)"
+  report_secrets "$(remote_handoff _secrets "$rd")"
 
   # Mac 側が push 後に変わっていないか
   if [ -d "$ld" ] && [ -n "$(ls -A "$ld" 2>/dev/null)" ]; then
-    if [ -f "$(hashes_path "$P")" ]; then
+    if [ -f "$(stats_path "$P")" ]; then
+      diffs="$(diff <(file_stats "$ld") "$(stats_path "$P")" | grep '^[<>]' | cut -d' ' -f4- | sort -u | head -20 || true)"
+    elif [ -f "$(hashes_path "$P")" ]; then
+      # 以前の版で push したもの
       diffs="$(diff <(hash_tree "$ld") "$(hashes_path "$P")" | grep '^[<>]' | awk '{print $3}' | sort -u | head -20 || true)"
     else
       diffs="(no record of what was pushed; $ld already exists)"
@@ -313,10 +379,7 @@ cmd_pull_inner() {
       fi
     fi
   fi
-  if [ "$dry" = 1 ]; then
-    if ! hits="$(remote_handoff _scan "$rd")"; then echo "secret-like strings found on the devbox:"; printf '%s\n' "$hits"; fi
-    echo "dry-run: nothing was changed"; return 0
-  fi
+  if [ "$dry" = 1 ]; then echo "dry-run: nothing was changed"; return 0; fi
 
   # 開発機のエージェントが止まるのを待って、終了させる
   while :; do
@@ -327,13 +390,6 @@ cmd_pull_inner() {
   done
   remote_handoff _stop "$t" >/dev/null
 
-  if ! hits="$(remote_handoff _scan "$rd")"; then
-    echo "secret-like strings found on the devbox (file:line). Remove them or add the files to .handoffignore:"
-    printf '%s\n' "$hits"
-    remote_handoff _start "$rd$SUB" "$SID" "$SNAME" "$t" "【handoff】Mac への移動は中断しました（秘密情報らしい文字列が見つかったため）。このまま開発機で続けてください。" >/dev/null || true
-    exit 1
-  fi
-
   if [ "$force" = 1 ] && [ -d "$ld" ]; then
     backup="$HANDOFF_STATE_DIR/backup/$P-$(date +%Y%m%d%H%M%S)"
     mkdir -p "$(dirname "$backup")"
@@ -342,7 +398,11 @@ cmd_pull_inner() {
   fi
 
   rhome="$(remote_home)"
-  sync_tree_from_remote "$rd" "$ld"
+  trash="$HANDOFF_STATE_DIR/trash/$(state_key "$P")-$(date +%Y%m%d%H%M%S)"
+  sync_tree_from_remote "$rd" "$ld" "$trash"
+  # 開発機で消したファイルは、Mac でも消す（退避してから）
+  n="$(only_in_second <(remote_handoff _list "$rd") <(list_files "$ld" | LC_ALL=C sort) | trash_paths "$ld" "$trash")"
+  [ "$n" = 0 ] || echo "removed on the Mac: $n files deleted on the devbox (kept in $trash)"
   local sdir rsdir
   sdir="$(agent_session_dir "$ld$SUB")"
   rsdir="$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")"
@@ -350,11 +410,12 @@ cmd_pull_inner() {
   rsync -a "$(rpath "$rsdir/$SID.jsonl")" "$sdir/"
   rsync -a "$(rpath "$rsdir/$SID")" "$sdir/" 2>/dev/null || true
 
-  hash_tree "$ld" > "$(hashes_path "$P")"
+  file_stats "$ld" > "$(stats_path "$P")"
+  rm -f "$(hashes_path "$P")"
   remote_handoff _manifest-set "$P" mac "$SID" "$SNAME" "$t" "$SUB"
   manifest_set "$P" mac "$SID" "$SNAME" "$t" "$SUB"
 
-  res="$(cmd__start "$ld$SUB" "$SID" "$SNAME" "$t" "$(handoff_message 開発機 Mac "$rd" "$ld")")"
+  res="$(cmd__start "$ld$SUB" "$SID" "$SNAME" "$t" "$(handoff_message 開発機 Mac "$rd" "$ld" "$P")" "$P")"
   echo "moved: $P is now owned by the Mac"
   report_start "$res" mac "$t" "$SNAME"
 }
@@ -536,24 +597,316 @@ cmd_install() {
   install_hook "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 }
 
+# 開発機に、Mac のプロジェクトの場所と同じパスから作業場所へのシンボリックリンクを作る。
+# .env の絶対パスや git ワークツリーの .git ファイルにある Mac のパスが、開発機でもそのまま通る
+link_mac_root() {
+  local m="$HANDOFF_ROOT" r="$HANDOFF_REMOTE_ROOT" out
+  [ "$m" != "$r" ] || return 0
+  out="$(remote "if [ -L $(sq "$m") ]; then echo \"exists -> \$(readlink $(sq "$m"))\";
+    elif [ -e $(sq "$m") ]; then echo 'NOT-A-LINK';
+    elif sudo -n mkdir -p $(sq "$(dirname "$m")") && sudo -n ln -s $(sq "$r") $(sq "$m"); then echo created;
+    else echo 'NO-SUDO'; fi" 2>&1)" || true
+  case "$out" in
+    created) echo "path link: created $m -> $r on the devbox" ;;
+    exists*) echo "path link: $m already $out" ;;
+    NOT-A-LINK) echo "WARNING: $m exists on the devbox and is not a link; left as is" ;;
+    *) echo "WARNING: could not create $m -> $r on the devbox ($out). Run there: sudo mkdir -p $(dirname "$m") && sudo ln -s $r $m" ;;
+  esac
+}
+
 cmd_install_remote() {
   need_remote
   local dest='.local/share/workbench/handoff' skill
   remote "mkdir -p \$HOME/$dest"
   rsync -a --delete "$HANDOFF_HOME/bin" "$HANDOFF_HOME/lib" "$HANDOFF_HOME/config" "$(rpath "$dest/")"
   remote "HANDOFF_SIDE=devbox \$HOME/$dest/bin/handoff install"
-  skill="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/handoff"
+  link_mac_root
+  # Mac のスキル（ハブから配ったもの）を開発機にもそろえる。開発機にだけあるスキルは消さない
+  skill="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
   if [ -d "$skill" ]; then
-    remote 'mkdir -p $HOME/.claude/skills/handoff'
-    rsync -aL --delete "$skill/" "$(rpath ".claude/skills/handoff/")"
-    echo "skill: copied handoff to the devbox"
+    remote 'mkdir -p $HOME/.claude/skills'
+    rsync -aL "$skill/" "$(rpath ".claude/skills/")"
+    echo "skills: copied $(find -L "$skill" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') skills to the devbox"
   else
-    echo "skill: $skill not found on the Mac; not copied"
+    echo "skills: $skill not found on the Mac; not copied"
   fi
+  # Mac のユーザー設定の MCP サーバー（stdio のもの）を開発機にもそろえる。鍵は含まない前提（含むものは足さない）
+  local name json
+  for name in $(jq -r '.mcpServers // {} | keys[]' "$HOME/.claude.json" 2>/dev/null); do
+    json="$(jq -c --arg n "$name" '.mcpServers[$n]' "$HOME/.claude.json")"
+    if printf '%s' "$json" | jq -e '(.env // {}) | length > 0' >/dev/null; then
+      echo "mcp: skipped $name (it has env values; set it up on the devbox yourself)"; continue
+    fi
+    remote "claude mcp get $(sq "$name") >/dev/null 2>&1 || claude mcp add-json --scope user $(sq "$name") $(sq "$json") >/dev/null" \
+      && echo "mcp: $name on the devbox"
+  done
 }
 
 # ---------------------------------------------------------------------------
 # control: Mac に操作用セッションとウォッチャーを立てる
+
+# ---------------------------------------------------------------------------
+# creds: ホームフォルダの認証情報を開発機へ写す（利用者が選んだ方針: Mac と同じものを写す）。
+# 中身は表示しない。写した後、開発機では本人だけが読めるようにする
+
+HANDOFF_CRED_PATHS="${HANDOFF_CRED_PATHS:-.aws/config .aws/credentials .aws/sso/cache .runpod .kaggle/kaggle.json}"
+
+cred_tops() { local p; for p in $HANDOFF_CRED_PATHS; do printf '%s\n' "${p%%/*}"; done | sort -u | tr '\n' ' '; }
+
+cmd_creds() {
+  local check=0 tools=1 p sent=() missing=() tf rp tops
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --check) check=1 ;;
+      --no-tools) tools=0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+    shift
+  done
+  need_remote
+  if [ "$check" = 0 ]; then
+    for p in $HANDOFF_CRED_PATHS; do
+      if [ -e "$HOME/$p" ]; then sent+=("./$p"); else missing+=("$p"); fi
+    done
+    if [ "${#sent[@]}" -gt 0 ]; then
+      (cd "$HOME" && rsync -a --relative "${sent[@]}" "$(rpath "$(remote_home)")/")
+    fi
+    tops="$(cred_tops)"
+    # shellcheck disable=SC2086
+    remote "cd \$HOME && for d in $tops; do [ -e \"\$d\" ] && chmod -R go-rwx \"\$d\"; done; true"
+    echo "copied (names only): ${sent[*]:-none}"
+    [ "${#missing[@]}" = 0 ] || echo "not on the Mac: ${missing[*]}"
+    # GitHub: Mac の gh はトークンを鍵束に置くので、ファイルではなく gh auth token で渡す（表示しない）
+    if command -v gh >/dev/null && gh auth token >/dev/null 2>&1; then
+      if gh auth token | remote "gh auth login --hostname github.com --with-token" >/dev/null 2>&1; then
+        echo "github: logged in on the devbox with the Mac's gh token"
+      else
+        echo "WARNING: github: could not log in on the devbox (is gh installed there?)"
+      fi
+    fi
+    if [ "$tools" = 1 ] && [ "$HANDOFF_REMOTE_HOST" != local ]; then
+      tf="$(terraform version 2>/dev/null | head -1 | sed -n 's/^Terraform v//p')"
+      rp="$(runpodctl version 2>/dev/null | head -1 | awk '{print $2}' | cut -d- -f1)"
+      [ -n "$tf" ] && [ -n "$rp" ] || die "terraform or runpodctl is not installed on the Mac; cannot tell which versions to install"
+      remote "bash -s $(sq "$tf") $(sq "$rp")" < "$LIB/devbox-tools.sh"
+    fi
+  fi
+  [ "$HANDOFF_REMOTE_HOST" != local ] || return 0
+  echo "devbox check:"
+  creds_live
+}
+
+# 開発機で、認証情報が実際に使えるかを確かめる（結果は「  名前: OK / FAILED」だけを出す）
+creds_live() {
+  remote '
+    t() { if "$@" >/dev/null 2>&1; then echo "  $1: OK"; else echo "  $1: FAILED"; fi; }
+    t aws sts get-caller-identity
+    t runpodctl me
+    t gh auth status
+    t kaggle competitions list --page 1'
+}
+
+# ---------------------------------------------------------------------------
+# setup: 承認や設定を、移す前の最初の段階でまとめて済ませる。
+#   1. 確かめて、足りないものを一覧で示す  2. 一度だけ承認を受ける  3. 自動でできるものを実行する
+#   4. 本人にしかできない信頼の確認を、続けて行う  5. もう一度確かめて結果を示す
+# 以後の push / pull は、信頼が足りなければ移す前に止まり、setup を案内する
+
+# 移す操作を、エージェントが auto モードでも行えるようにする許可ルール（1 行に 1 つ）
+HANDOFF_ALLOW_RULES='Bash(handoff push:*)
+Bash(handoff pull:*)
+Bash(handoff request:*)
+Bash(handoff status:*)
+Bash(handoff setup --check:*)'
+
+# 許可ルールが入っているか（--check）、入れる。この機械の ~/.claude/settings.json を対象にする
+cmd__allow() {
+  local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" add missing
+  add="$(printf '%s\n' "$HANDOFF_ALLOW_RULES" | jq -R . | jq -sc .)"
+  [ -f "$f" ] || { mkdir -p "$(dirname "$f")"; echo '{}' > "$f"; }
+  missing="$(jq -r --argjson a "$add" '$a - (.permissions.allow // []) | length' "$f")"
+  if [ "${1:-}" = --check ]; then [ "$missing" = 0 ] && echo ok || echo missing; return 0; fi
+  [ "$missing" = 0 ] && return 0
+  cp "$f" "$f.bak-handoff"
+  jq --argjson a "$add" '.permissions.allow = (((.permissions.allow // []) + $a) | unique)' "$f.bak-handoff" > "$f"
+}
+
+# 標準入力の「フォルダ<TAB>git か(1/0)」ごとに、信頼の状態を返す（一度の接続でまとめて調べるため）
+cmd__trust_states() { local d g; while IFS="$(printf '\t')" read -r d g; do printf '%s\t%s\n' "$d" "$(cmd__trust_state "$d" "$g")"; done; }
+
+# ルートの下の git リポジトリ（信頼が要るもの）を、ルートからの相対パスで並べる
+git_units() {
+  find "$HANDOFF_ROOT" -mindepth 2 -maxdepth "${HANDOFF_SETUP_DEPTH:-3}" -name .git \
+    -not -path '*/node_modules/*' -not -path '*/.venv/*' 2>/dev/null \
+    | sed "s|^$HANDOFF_ROOT/||; s|/\.git\$||" | LC_ALL=C sort
+}
+
+# 信頼が足りないものを「mac|devbox<TAB>P」で返す
+untrusted_units() {
+  local units P
+  units="$(git_units)"
+  [ -n "$units" ] || return 0
+  printf '%s\n' "$units" | while read -r P; do
+    printf '%s\t1\n' "$HANDOFF_ROOT/$P"
+  done | cmd__trust_states | awk -F'\t' '$2=="untrusted"{print "mac\t"$1}' | sed "s|\t$HANDOFF_ROOT/|\t|"
+  printf '%s\n' "$units" | while read -r P; do
+    printf '%s\t1\n' "$HANDOFF_REMOTE_ROOT/$P"
+  done | remote_handoff _trust-states 2>/dev/null | awk -F'\t' '$2!="trusted"{print "devbox\t"$1}' | sed "s|\t$HANDOFF_REMOTE_ROOT/|\t|"
+}
+
+# 開発機へつながるかを、待ち続けずに確かめる。Tailscale の追加確認を待っているときは、それを伝える
+# 出力: ok / check（Tailscale の追加確認が必要） / fail
+ssh_probe() {
+  [ "$HANDOFF_REMOTE_HOST" != local ] || { echo ok; return 0; }
+  local out pid i
+  out="$(mktemp)"
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$HANDOFF_REMOTE_HOST" true > "$out" 2>&1 &
+  pid=$!
+  for i in $(seq 1 "${HANDOFF_SSH_PROBE_SECONDS:-15}"); do
+    kill -0 "$pid" 2>/dev/null || break
+    grep -q 'additional check' "$out" && break
+    sleep 1
+  done
+  if grep -q 'additional check' "$out"; then echo check
+  elif kill -0 "$pid" 2>/dev/null; then echo fail
+  elif wait "$pid"; then echo ok
+  else echo fail
+  fi
+  kill "$pid" 2>/dev/null; rm -f "$out"
+  return 0
+}
+
+# 確かめて、足りないものを「種類<TAB>説明」で返す。何も無ければ空
+setup_gaps() {
+  local lsum="" rsum="" p live side
+  case "$(ssh_probe)" in
+    ok) ;;
+    check) printf 'ssh\tTailscale is waiting for its SSH check. Run ssh %s in your terminal and approve it in the browser (to stop these checks, change the rule for this device in the Tailscale ACL from check to accept)\n' "$HANDOFF_REMOTE_HOST"; return 0 ;;
+    *) printf 'ssh\tcannot reach %s (is Tailscale on and the devbox running?)\n' "$HANDOFF_REMOTE_HOST"; return 0 ;;
+  esac
+  if [ "$HANDOFF_REMOTE_HOST" != local ]; then
+    lsum="$(cat "$HANDOFF_HOME/bin/handoff" "$HANDOFF_HOME"/lib/handoff/*.sh | cksum)"
+    rsum="$(remote 'd=$HOME/.local/share/workbench/handoff; cat "$d/bin/handoff" "$d"/lib/handoff/*.sh 2>/dev/null | cksum')"
+  fi
+  [ "${lsum:-}" = "${rsum:-}" ] || printf 'install\thandoff on the devbox is missing or older than the Mac\n'
+  [ "$(cmd__allow --check)" = ok ] || printf 'allow\tpermission rules for handoff are missing on the Mac\n'
+  [ "$HANDOFF_REMOTE_HOST" = local ] || {
+    [ "$(remote_handoff _allow --check 2>/dev/null)" = ok ] || printf 'allow\tpermission rules for handoff are missing on the devbox\n'
+    for p in $HANDOFF_CRED_PATHS; do
+      [ -e "$HOME/$p" ] || continue
+      remote "[ -e \$HOME/$(sq "$p") ]" || printf 'creds\t%s is not on the devbox\n' "$p"
+    done
+    remote 'command -v terraform && command -v aws && command -v runpodctl' >/dev/null 2>&1 || printf 'creds\tterraform, aws or runpodctl is not installed on the devbox\n'
+    live="$(creds_live 2>/dev/null | grep FAILED | sed 's/^ *//; s/: FAILED//' | tr '\n' ' ')"
+    [ -z "$live" ] || printf 'key\tthese do not work on the devbox: %s(renew the key on the Mac, then setup copies it)\n' "$live"
+  }
+  untrusted_units | while IFS="$(printf '\t')" read -r side p; do printf 'trust\t%s has not trusted %s\n' "$side" "$p"; done
+}
+
+cmd_setup() {
+  local check=0 gaps ans P side
+  case "${1:-}" in --check) check=1 ;; "") ;; *) die "unknown option: $1" ;; esac
+  need_remote
+  echo "checking..."
+  gaps="$(setup_gaps)" || true
+  if [ -z "$gaps" ]; then echo "ready: nothing is needed. push and pull will not stop for approvals."; return 0; fi
+  echo "needed:"
+  printf '%s\n' "$gaps" | awk -F'\t' '{print "  - "$2}'
+  [ "$check" = 0 ] || return 1
+  if printf '%s\n' "$gaps" | grep -q '^ssh'; then
+    die "the devbox cannot be reached yet (see above). Do that first, then run handoff setup again"
+  fi
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    echo "ACTION NEEDED: run this in your own terminal: handoff setup"; return 1
+  fi
+  echo
+  echo "with one approval, setup will:"
+  printf '%s\n' "$gaps" | grep -q '^install' && echo "  - install handoff, skills and MCP servers on the devbox"
+  printf '%s\n' "$gaps" | grep -q '^creds\|^key' && echo "  - copy the credentials ($HANDOFF_CRED_PATHS, gh token) and install terraform, aws and runpodctl on the devbox"
+  printf '%s\n' "$gaps" | grep -q '^allow' && echo "  - add these permission rules to settings.json on both sides: $(printf '%s' "$HANDOFF_ALLOW_RULES" | tr '\n' ' ')"
+  printf '%s\n' "$gaps" | grep -q '^trust' && echo "  - then open the agent in each untrusted folder, one after another, for you to answer the trust prompt"
+  printf 'proceed? [y/N] '; read -r ans
+  case "$ans" in y|Y|yes) ;; *) echo "nothing was changed"; return 1 ;; esac
+  printf '%s\n' "$gaps" | grep -q '^install' && cmd_install_remote
+  printf '%s\n' "$gaps" | grep -q '^creds\|^key' && cmd_creds
+  if printf '%s\n' "$gaps" | grep -q '^allow'; then
+    cmd__allow && remote_handoff _allow && echo "allow: permission rules added on both sides"
+  fi
+  printf '%s\n' "$gaps" | awk -F'\t' '$1=="trust"{print $2}' | sed 's/^.* has not trusted //' | sort -u | while read -r P; do
+    cmd_trust "$P" < /dev/tty
+  done
+  echo
+  echo "checking again..."
+  gaps="$(setup_gaps)" || true
+  if [ -z "$gaps" ]; then echo "ready: push and pull will not stop for approvals."; return 0; fi
+  echo "still needed:"; printf '%s\n' "$gaps" | awk -F'\t' '{print "  - "$2}'
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# trust: 移す前に、フォルダ信頼の確認を利用者に済ませてもらう。
+# Claude Code は git リポジトリごとに信頼を記録する（最上位のパス）。git でないフォルダは親の信頼が効く。
+# 信頼の記録を handoff が書き込むことはしない。確認には必ず利用者が答える
+
+# _trust-state <dir> <git:0|1>: trusted / untrusted / not-needed
+cmd__trust_state() {
+  local dir="${1%/}" git="$2" f="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" v
+  [ "$git" = 1 ] || { echo not-needed; return 0; }
+  v="$(jq -r --arg k "$dir" '.projects[$k].hasTrustDialogAccepted // false' "$f" 2>/dev/null || echo false)"
+  if [ "$v" = true ]; then echo trusted; else echo untrusted; fi
+}
+
+is_git_unit() { [ -e "$HANDOFF_ROOT/$1/.git" ] && echo 1 || echo 0; }
+trust_state_local() { cmd__trust_state "$HANDOFF_ROOT/$1" "$(is_git_unit "$1")"; }
+trust_state_remote() { remote_handoff _trust-state "$HANDOFF_REMOTE_ROOT/$1" "$(is_git_unit "$1")" 2>/dev/null || echo unknown; }
+
+cmd_trust() {
+  local check=0 P rel ls rs rd made ps=() a
+  for a in "$@"; do
+    case "$a" in
+      --check) check=1 ;;
+      -*) die "unknown option: $a" ;;
+      *) rel="$(rel_of_path "$a")" || die "no folder under $HANDOFF_ROOT: $a"
+         P="$(unit_of_dir "$HANDOFF_ROOT/$rel")" || die "cannot move $a"
+         ps+=("$P") ;;
+    esac
+  done
+  [ "${#ps[@]}" -gt 0 ] || die "usage: handoff trust <folder>... [--check]"
+  need_remote
+  for P in "${ps[@]}"; do
+    check_project_name "$P"
+    ls="$(trust_state_local "$P")"; rs="$(trust_state_remote "$P")"
+    echo "$P: mac=$ls devbox=$rs"
+    [ "$check" = 0 ] || continue
+    if [ "$rs" = untrusted ]; then
+      if [ ! -t 0 ] || [ ! -t 1 ]; then
+        echo "  ACTION NEEDED: run this in your own terminal and answer the prompt: handoff trust $P"; continue
+      fi
+      rd="$HANDOFF_REMOTE_ROOT/$P"
+      # まだ無ければ、信頼の確認が出るように一時的に git リポジトリを作る（記録はパスに付くので、後で消してよい）
+      # made: 作った一番上のフォルダ（作っていなければ空）
+      made="$(remote "d=$(sq "$rd"); if [ -e \"\$d/.git\" ]; then exit 0; fi; top=\"\$d\"; while [ ! -e \"\$(dirname \"\$top\")\" ]; do top=\"\$(dirname \"\$top\")\"; done; [ -e \"\$top\" ] && top=\"\$d/.git\"; mkdir -p \"\$d\" && git -C \"\$d\" init -q && echo \"\$top\"")"
+      echo "  devbox: answer the trust prompt yourself, then quit with /exit"
+      # Ctrl-C で閉じても、一時的に作った git リポジトリを消して次のフォルダへ進む
+      trap 'echo "  (interrupted)"' INT
+      ssh -t "$HANDOFF_REMOTE_HOST" "cd $(sq "$rd") && \$HOME/.local/bin/claude" || true
+      trap - INT
+      # 作ったものが一時的な git リポジトリだけのときに限って消す
+      [ -z "$made" ] || remote "rm -rf $(sq "$rd/.git"); d=$(sq "$rd"); while [ -d \"\$d\" ] && rmdir \"\$d\" 2>/dev/null && [ \"\$d\" != $(sq "$made") ]; do d=\"\$(dirname \"\$d\")\"; done; true"
+      echo "  devbox: $(trust_state_remote "$P")"
+    fi
+    if [ "$ls" = untrusted ]; then
+      if [ ! -t 0 ] || [ ! -t 1 ]; then
+        echo "  ACTION NEEDED: run this in your own terminal and answer the prompt: handoff trust $P"; continue
+      fi
+      echo "  mac: answer the trust prompt yourself, then quit with /exit"
+      trap 'echo "  (interrupted)"' INT
+      (cd "$HANDOFF_ROOT/$P" && "$(agent_bin)") || true
+      trap - INT
+      echo "  mac: $(trust_state_local "$P")"
+    fi
+  done
+}
 
 cmd_control() {
   [ "${1:-}" = start ] || die "usage: handoff control start"
@@ -580,12 +933,21 @@ main() {
     status) cmd_status "$@" ;;
     guard) cmd_guard ;;
     control) cmd_control "$@" ;;
+    trust) cmd_trust "$@" ;;
+    creds) cmd_creds "$@" ;;
+    setup) cmd_setup "$@" ;;
+    _allow) cmd__allow "$@" ;;
+    _trust-states) cmd__trust_states ;;
+    _trust-state) cmd__trust_state "$@" ;;
     install) cmd_install ;;
     install-remote) cmd_install_remote ;;
     _start) cmd__start "$@" ;;
     _stop) cmd__stop "$@" ;;
     _idle-age) cmd__idle_age "$@" ;;
-    _scan) cmd__scan "$@" ;;
+    _secrets|_scan) cmd__secrets "$@" ;;
+    _list) cmd__list "$@" ;;
+    _trash) cmd__trash "$@" ;;
+    _prepare) cmd__prepare "$@" ;;
     _summary) cmd__summary "$@" ;;
     _manifest) cmd__manifest "$@" ;;
     _manifest-set) cmd__manifest_set "$@" ;;

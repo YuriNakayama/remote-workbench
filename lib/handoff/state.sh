@@ -6,6 +6,7 @@
 
 manifest_path() { printf '%s/%s.json\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
 hashes_path() { mkdir -p "$HANDOFF_STATE_DIR"; printf '%s/%s.files.sha256\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
+stats_path() { mkdir -p "$HANDOFF_STATE_DIR"; printf '%s/%s.files\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
 
 # dir から root に向かって遡り、マニフェストのある最初のプロジェクトを返す
 manifest_of_dir() {

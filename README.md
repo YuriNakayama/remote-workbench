@@ -74,12 +74,13 @@ apply 後の初回ログインやエージェント起動の手順、注意点�
 
 ## セッションの引き継ぎ（handoff）
 
-作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。移すのは、git リポジトリの中ならリポジトリ全体、そうでなければセッションを開いたフォルダです（`~/project` の下ならどの深さでもよい）。転送は必ず Mac が行い、秘密情報（`.env`、tfstate、tfvars、鍵など）は送りません。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
+作業中のセッションを、プロジェクトのファイルと会話記録ごと Mac と開発機のあいだで移します。移すのは、git リポジトリの中ならリポジトリ全体、そうでなければセッションを開いたフォルダです（`~/project` の下ならどの深さでもよい）。転送は必ず Mac が行います。移した先で同じ作業を続けられるよう、秘密情報（`.env`、tfstate、tfvars など）と作業データも送り、キャッシュ（`.venv`、`node_modules` など）は送らずに移した先で作り直します。開発機には `/Users/<you>/project` から `/data/work` へのリンクを作るので、Mac の絶対パスもそのまま通ります。設計は [docs/design/session-handoff.md](docs/design/session-handoff.md) にあります。
 
 ```bash
 bin/handoff install            # Mac に入れる（~/.local/bin/handoff、設定、ガードのフック）
 # ~/.config/workbench/handoff.conf の HANDOFF_REMOTE_HOST に、開発機の SSH の Host 名を書く
-handoff install-remote         # 開発機に入れる（本体、設定、ガードのフック、/handoff スキル）
+handoff setup                  # 最初に一度、自分の端末で: 開発機の準備・認証情報と道具・許可ルール・フォルダの信頼をまとめて済ませる
+handoff setup --check          # 足りないものが無いか確かめるだけ（push / pull は足りなければ移す前に止まる）
 handoff control start          # Mac に操作用セッション「workbench」とウォッチャーを立てる（スマホから頼むとき）
 
 handoff push 03_carrier --dry-run   # 何を送るか確かめる

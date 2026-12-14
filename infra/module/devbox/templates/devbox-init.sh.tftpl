@@ -143,6 +143,14 @@ systemctl daemon-reload
 systemctl enable devbox-data-disk.service
 systemctl start --no-block devbox-data-disk.service
 
+# handoff 用: Mac のプロジェクトの場所と同じパスから作業場所へのリンク。
+# 移した .env や git ワークツリーの .git ファイルにある Mac の絶対パスが、開発機でもそのまま通る
+MAC_PROJECT_ROOT="${mac_project_root}"
+if [ -n "$MAC_PROJECT_ROOT" ] && [ ! -e "$MAC_PROJECT_ROOT" ]; then
+  mkdir -p "$(dirname "$MAC_PROJECT_ROOT")"
+  ln -s "$DATA_MOUNT/work" "$MAC_PROJECT_ROOT"
+fi
+
 # ---- Claude Code（開発ユーザーにネイティブインストール） -------------------
 sudo -iu "$DEV_USER" bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
 
