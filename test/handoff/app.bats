@@ -88,7 +88,11 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   [ "$status" -eq 0 ]
   [[ "$output" == *"open-session: host=local cwd=$RD"* ]]
   [ -f "$RD/src/main.py" ]
-  [ ! -e "$RD/.env" ]
+  # 秘密情報も作業ツリーと一緒に送り、名前だけを示す。フォルダは本人だけが読める
+  [ -f "$RD/.env" ]
+  [[ "$output" == *"secrets sent with the project (1 files, names only):"* ]]
+  [[ "$output" != *"SECRET=1"* ]]
+  [ "$(stat -c %a "$RD" 2>/dev/null || stat -f %Lp "$RD")" = 700 ]
   [ -f "$(INBOX "$P")/transcript.jsonl" ]
   grep -q 'SUMMARY-TEXT' "$(INBOX "$P")/transcript.jsonl"
   [ "$(jq -r .source_session_id "$(INBOX "$P")/meta.json")" = "$SID" ]

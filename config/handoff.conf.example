@@ -18,3 +18,5 @@ HANDOFF_WATCH_INTERVAL=30
 HANDOFF_VIA=tmux
 # アプリ方式で compact にそえる指示（空なら組み込みの指示）
 HANDOFF_COMPACT_PROMPT=
+# これを超える push には --large が要る（バイト）
+HANDOFF_LARGE_BYTES=1073741824

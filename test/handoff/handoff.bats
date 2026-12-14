@@ -91,6 +91,7 @@ on_devbox() {
   echo 'top' > "$G/top.txt"
   S4=44444444-2222-3333-4444-555555555555
   make_transcript "$HOME" "$G/sub" "$S4" "サブフォルダのセッション"
+  echo "{\"projects\":{\"$HANDOFF_REMOTE_ROOT/repo\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
   run "$H" push "サブフォルダのセッション"
   [ "$status" -eq 0 ]
   [[ "$output" == *"project: repo"* ]]
@@ -114,6 +115,20 @@ on_devbox() {
   [ -f "$rd/$S5.jsonl" ]
 }
 
+@test "an empty folder can be moved there and back" {
+  E="$HANDOFF_ROOT/empty"
+  mkdir -p "$E"
+  S7=77777777-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$E" "$S7" "空のフォルダ"
+  run "$H" push "空のフォルダ"
+  [ "$status" -eq 0 ]
+  run "$H" pull empty --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"secret-like"* ]]
+  run "$H" pull empty
+  [ "$status" -eq 0 ]
+}
+
 @test "a session opened in the root itself is refused" {
   S6=66666666-2222-3333-4444-555555555555
   make_transcript "$HOME" "$HANDOFF_ROOT" "$S6" "直下のセッション"
@@ -134,21 +149,38 @@ on_devbox() {
   run "$H" push "$P" --dry-run
   [ "$status" -eq 0 ]
   [[ "$output" == *"session: テスト用セッション ($SID)"* ]]
-  [[ "$output" == *"secret scan: clean"* ]]
+  [[ "$output" == *"secrets sent with the project (2 files"* ]]
+  [[ "$output" == *"  .env"* ]]
+  [[ "$output" == *"  prod.tfstate"* ]]
+  [[ "$output" != *".env.example"* ]]
   [[ "$output" == *"dry-run"* ]]
   [ ! -e "$RD" ]
   [ ! -e "$HOME/.local/state/workbench/handoff/$P.json" ]
 }
 
-@test "push copies the tree without secrets and the transcript, and records the owner" {
+@test "push copies the tree with secrets and data but without caches, and the transcript" {
+  mkdir -p "$LD/data" "$LD/.venv/lib" "$LD/src/__pycache__" "$LD/.mypy_cache" "$LD/keys"
+  echo '1,2' > "$LD/data/train.csv"
+  echo x > "$LD/.venv/lib/a"
+  echo x > "$LD/src/__pycache__/m.pyc"
+  echo x > "$LD/.mypy_cache/c"
+  echo 'private' > "$LD/keys/id_ed25519"
+  echo 'region = "x"' > "$LD/dev.tfvars"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
   [ -f "$RD/src/main.py" ]
   [ -f "$RD/.env.example" ]
-  [ ! -e "$RD/.env" ]
-  [ ! -e "$RD/prod.tfstate" ]
+  [ -f "$RD/.env" ]
+  [ -f "$RD/prod.tfstate" ]
+  [ -f "$RD/dev.tfvars" ]
+  [ -f "$RD/data/train.csv" ]
   [ ! -e "$RD/.terraform" ]
   [ ! -e "$RD/node_modules" ]
+  [ ! -e "$RD/.venv" ]
+  [ ! -e "$RD/src/__pycache__" ]
+  [ ! -e "$RD/.mypy_cache" ]
+  [ ! -e "$RD/keys/id_ed25519" ]
+  [ "$(stat -f %Lp "$RD" 2>/dev/null || stat -c %a "$RD")" = 700 ]
   rt="$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$RD")"
   [ -f "$rt/$SID.jsonl" ]
   [ -f "$rt/$SID/subagents/a.json" ]
@@ -162,34 +194,37 @@ on_devbox() {
   [[ "$output" == *"project: $P"* ]]
 }
 
-@test "push stops on secret-like strings and shows only file:line" {
+@test "push names files with secret-like strings without showing the values, and sends them" {
   printf 'a\nkey=AKIAABCDEFGHIJKLMNOP\n' > "$LD/src/conf.py"
   run "$H" push "$P"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"src/conf.py:2"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  src/conf.py"* ]]
   [[ "$output" != *"AKIAABCDEFGHIJKLMNOP"* ]]
-  [ ! -e "$RD" ]
+  [[ "$output" != *"SECRET=1"* ]]
+  [ -f "$RD/src/conf.py" ]
 }
 
-@test ".handoffignore keeps a file from being sent and scanned" {
+@test ".handoffignore keeps a file from being sent and listed" {
   printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/local.cfg"
   echo 'local.cfg' > "$LD/.handoffignore"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
+  [[ "$output" != *"local.cfg"* ]]
   [ ! -e "$RD/local.cfg" ]
 }
 
-@test ".handoffallow sends a file but ignores its scan hits" {
+@test ".handoffallow keeps a file with dummy keys out of the secrets list" {
   mkdir -p "$LD/tests"
   printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tests/fake.py"
   printf '# dummy keys\ntests/*.py\n' > "$LD/.handoffallow"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
+  [[ "$output" != *"fake.py"* ]]
   [ -f "$RD/tests/fake.py" ]
   printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$RD/real.cfg"
   run "$H" pull "$P"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"real.cfg:1"* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  real.cfg"* ]]
   [[ "$output" != *"fake.py"* ]]
 }
 
@@ -223,8 +258,8 @@ on_devbox() {
   grep -q '"assistant"' "$HOME/.claude/projects/$(enc "$LD")/$SID.jsonl"
   [ "$(jq -r .owner "$HOME/.local/state/workbench/handoff/$P.json")" = mac ]
   [ "$(jq -r .owner "$HANDOFF_REMOTE_HOME/.local/state/workbench/handoff/$P.json")" = mac ]
-  # 秘密情報は手元に残ったまま
-  [ -f "$LD/.env" ]
+  # キャッシュは手元に残ったまま
+  [ -f "$LD/node_modules/x/i.js" ]
 }
 
 @test "pull stops on a conflict and --force backs up the Mac copy" {
@@ -241,14 +276,80 @@ on_devbox() {
   grep -rq 'edited on mac' "$HOME/.local/state/workbench/handoff/backup/"
 }
 
-@test "pull stops on secret-like strings on the devbox" {
+@test "pull brings back secrets changed on the devbox and names them" {
   "$H" push "$P"
-  printf 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' > "$RD/leak.txt"
+  echo 'SECRET=changed' > "$RD/.env"
+  printf 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' > "$RD/token.txt"
   run "$H" pull "$P"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  token.txt"* ]]
+  [[ "$output" != *"ghp_abc"* ]]
+  grep -q 'SECRET=changed' "$LD/.env"
+  [ -f "$LD/token.txt" ]
+  [ "$(jq -r .owner "$HOME/.local/state/workbench/handoff/$P.json")" = mac ]
+}
+
+@test "deletions are mirrored both ways and the deleted files are kept aside" {
+  echo 'old' > "$LD/src/old.py"
+  "$H" push "$P"
+  rm "$LD/src/old.py"
+  # Mac で消したものを、次の push で開発機からも消す（一度戻してから）
+  run "$H" pull "$P" --force
+  [ "$status" -eq 0 ]
+  [ -f "$LD/src/old.py" ]
+  rm "$LD/src/old.py"
+  run "$H" push "$P"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed on the devbox: 1 files"* ]]
+  [ ! -e "$RD/src/old.py" ]
+  ls "$HANDOFF_REMOTE_HOME"/.local/state/workbench/handoff/trash/*/src/old.py
+  # 開発機で消したものは、pull で Mac からも消す。キャッシュは消さない
+  rm "$RD/README.md"
+  run "$H" pull "$P"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed on the Mac: 1 files"* ]]
+  [ ! -e "$LD/README.md" ]
+  ls "$HOME"/.local/state/workbench/handoff/trash/*/README.md
+  [ -f "$LD/node_modules/x/i.js" ]
+  [ -f "$LD/.terraform/t" ]
+}
+
+@test "a large push needs --large" {
+  HANDOFF_LARGE_BYTES=10 run "$H" push "$P"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"leak.txt:1"* ]]
-  [ ! -e "$LD/leak.txt" ]
-  [ "$(jq -r .owner "$HOME/.local/state/workbench/handoff/$P.json")" = devbox ]
+  [[ "$output" == *"LARGE"* ]]
+  [ ! -e "$RD/src" ]
+  HANDOFF_LARGE_BYTES=10 run "$H" push "$P" --large
+  [ "$status" -eq 0 ]
+  [ -f "$RD/src/main.py" ]
+}
+
+@test "_prepare rebuilds caches only when a lock file changed" {
+  mkdir -p "$T/bin" "$LD/backend"
+  printf '#!/bin/sh\necho "uv $*" >> "%s"\nmkdir -p .venv\n' "$T/calls" > "$T/bin/uv"
+  chmod +x "$T/bin/uv"
+  echo 'v1' > "$LD/backend/uv.lock"
+  PATH="$T/bin:$PATH" run "$H" _prepare "$P"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"prepare: ok backend/uv.lock"* ]]
+  [[ "$output" == *"prepare: skipped package-lock.json"* || "$output" != *"package-lock"* ]]
+  [[ "$output" == *"prepare: done"* ]]
+  [ "$(grep -c 'uv sync --frozen' "$T/calls")" = 1 ]
+  PATH="$T/bin:$PATH" run "$H" _prepare "$P"
+  [[ "$output" == *"prepare: unchanged backend/uv.lock"* ]]
+  [ "$(grep -c 'uv sync' "$T/calls")" = 1 ]
+  echo 'v2' > "$LD/backend/uv.lock"
+  PATH="$T/bin:$PATH" run "$H" _prepare "$P"
+  [ "$(grep -c 'uv sync' "$T/calls")" = 2 ]
+}
+
+@test "a push recorded by the earlier version (SHA-256) is still checked for conflicts" {
+  "$H" push "$P"
+  f="$HOME/.local/state/workbench/handoff/$P"
+  mv "$f.files" /dev/null 2>/dev/null || rm -f "$f.files"
+  (cd "$LD" && find . -type f ! -path './node_modules/*' ! -path './.terraform/*' | sed 's|^\./||' | LC_ALL=C sort | while read -r x; do shasum -a 256 "$x"; done | sort -k2) > "$f.files.sha256"
+  run "$H" pull "$P"
+  [ "$status" -eq 0 ]
 }
 
 @test "a request from the devbox is picked up by watch --once" {
@@ -315,4 +416,68 @@ guard_input() {
   [ "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$s")" = other ]
   [ "$(jq -r .x "$s")" = 1 ]
   [ -L "$HOME/.local/bin/handoff" ]
+}
+
+@test "trust --check reports each side, and push stops before moving when the devbox has not trusted a git project" {
+  git -C "$LD" init -q
+  echo "{\"projects\":{\"$LD\":{\"hasTrustDialogAccepted\":true}}}" > "$HOME/.claude.json"
+  run "$H" trust "$P" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$P: mac=trusted devbox=untrusted"* ]]
+  run "$H" push "$P" --dry-run
+  [[ "$output" == *"has not trusted $P"* ]]
+  [[ "$output" == *"handoff setup"* ]]
+  run "$H" push "$P"
+  [ "$status" -ne 0 ]
+  [ ! -e "$RD" ]
+  echo "{\"projects\":{\"$RD\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
+  run "$H" trust "$P" --check
+  [[ "$output" == *"devbox=trusted"* ]]
+  run "$H" push "$P" --dry-run
+  [[ "$output" != *"has not trusted"* ]]
+}
+
+@test "trust is not needed for a folder that is not a git repository" {
+  run "$H" trust "$P" --check
+  [[ "$output" == *"mac=not-needed devbox=not-needed"* ]]
+}
+
+@test "trust without a terminal only tells the user what to run" {
+  git -C "$LD" init -q
+  run "$H" trust "$P" < /dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ACTION NEEDED"* ]]
+}
+
+@test "creds copies only the listed home credentials and makes them private on the devbox" {
+  mkdir -p "$HOME/.aws" "$HOME/.runpod" "$HOME/.ssh"
+  echo 'k' > "$HOME/.aws/credentials"; chmod 644 "$HOME/.aws/credentials"
+  echo 'r' > "$HOME/.runpod/config.toml"
+  echo 'ssh' > "$HOME/.ssh/id_ed25519"
+  run env PATH="/usr/bin:/bin" "$H" creds --no-tools
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"./.aws/credentials"* ]]
+  [[ "$output" != *"k"$'\n'* ]]
+  [ -f "$HANDOFF_REMOTE_HOME/.aws/credentials" ]
+  [ -f "$HANDOFF_REMOTE_HOME/.runpod/config.toml" ]
+  [ ! -e "$HANDOFF_REMOTE_HOME/.ssh" ]
+  [ "$(stat -f %Lp "$HANDOFF_REMOTE_HOME/.aws/credentials" 2>/dev/null || stat -c %a "$HANDOFF_REMOTE_HOME/.aws/credentials")" = 600 ]
+}
+
+@test "setup --check lists what is missing at once, and reports ready once it is done" {
+  git -C "$LD" init -q
+  run "$H" setup --check
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"permission rules for handoff are missing on the Mac"* ]]
+  [[ "$output" == *"mac has not trusted $P"* ]]
+  [[ "$output" == *"devbox has not trusted $P"* ]]
+  run "$H" setup < /dev/null
+  [[ "$output" == *"ACTION NEEDED"* ]]
+  "$H" _allow
+  [ "$(jq -r '.permissions.allow | any(. == "Bash(handoff push:*)")' "$HOME/.claude/settings.json")" = true ]
+  echo "{\"projects\":{\"$LD\":{\"hasTrustDialogAccepted\":true}}}" > "$HOME/.claude.json"
+  echo "{\"projects\":{\"$RD\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
+  run "$H" setup --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"ready"* ]]
 }

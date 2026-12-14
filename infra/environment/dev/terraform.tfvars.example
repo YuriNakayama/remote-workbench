@@ -8,6 +8,9 @@ data_disk_size_gb = 64
 
 ssh_public_key_path = "~/.ssh/id_ed25519.pub"
 
+# Mac のプロジェクトの場所。開発機に同じパスから /data/work へのリンクを作る（handoff 用。空なら作らない）
+mac_project_root = "/Users/me/project"
+
 # Tailscale 管理画面で発行（Reusable: off / Ephemeral: off / Tags: tag:devbox を推奨）
 # 環境変数 TF_VAR_tailscale_auth_key で渡してもよい
 tailscale_auth_key = ""

@@ -68,19 +68,18 @@ push_app() {
     fi
   fi
 
-  remote "mkdir -p $(sq "$rd")"
-  sync_tree "$ld" "$(rpath "$rd")"
+  push_tree "$ld" "$rd" "$(remote_home)"
   idir="$(remote_handoff _inbox-dir "$P")"
   rsync -a "$cpath" "$(rpath "$idir/transcript.jsonl")"
   remote_handoff _inbox-set "$P" "$SUB" "$SID" "$SNAME" "$ld$SUB"
   agent_remove_session "$SCWD" "$copy"
 
-  hash_tree "$ld" > "$(hashes_path "$P")"
   remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "" "$SUB"
   manifest_set "$P" devbox "$SID" "$SNAME" "" "$SUB"
 
   echo "moved: $P is now owned by the devbox"
   echo "inbox: $idir"
+  echo "prepare: rebuilding caches on the devbox (log: $(remote_handoff _prepare-bg "$P"))"
   echo "open-session: host=$HANDOFF_REMOTE_HOST cwd=$rd$SUB"
   echo "Open a new session in the desktop app with the SSH connection '$HANDOFF_REMOTE_HOST' in $rd$SUB. The summary is loaded when it starts."
   echo "The session on the Mac stays; archive it once the new session has picked up the work."

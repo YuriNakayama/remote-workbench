@@ -30,6 +30,12 @@ variable "dev_user" {
   default     = "dev"
 }
 
+variable "mac_project_root" {
+  description = "Mac のプロジェクトの場所（例: /Users/me/project）。指定すると開発機に同じパスから /data/work へのシンボリックリンクを作る（handoff で移した .env などの絶対パスを通すため）。空なら作らない"
+  type        = string
+  default     = ""
+}
+
 variable "ssh_public_key" {
   description = "インスタンスに登録する SSH 公開鍵（中身の文字列）"
   type        = string

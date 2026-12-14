@@ -19,6 +19,7 @@ resource "aws_lightsail_instance" "this" {
       tailscale_auth_key = var.tailscale_auth_key
       data_mount         = "/data"
       data_disk_label    = "devdata"
+      mac_project_root   = var.mac_project_root
       agent_start_script = file("${path.module}/templates/agent-start.sh")
     })
   })
