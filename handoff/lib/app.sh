@@ -7,7 +7,7 @@
 #   meta.json         project, subdir, source_session_id, source_session_name, from, created_at, consumed_at
 
 # compact にそえる指示。要約の形は公式に任せ、残してほしい観点だけを書く
-HANDOFF_COMPACT_PROMPT="${HANDOFF_COMPACT_PROMPT:-このあと開発機（Lightsail）の新しいセッションで作業を続けるための引き継ぎとして要約してください。利用者の指示と決まったこと、未完了の作業と次にやること、扱っているファイルのパスを必ず残してください。}"
+HANDOFF_COMPACT_PROMPT="${HANDOFF_COMPACT_PROMPT:-Summarize this as a handoff for continuing the work in a new session on the devbox (Lightsail). Be sure to keep the instructions from the user and the decisions made, the unfinished work and the next steps, and the paths of the files being worked on.}"
 
 inbox_dir() { printf '%s/inbox/%s\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
 
@@ -40,7 +40,7 @@ scan_file() {
 
 # app_context_header <from dir> <to dir> <source name> <transcript>
 app_context_header() {
-  printf '%s' "【handoff】この会話は、Mac のセッション「$3」を開発機へ移して引き継いだものです。以下は前の会話に公式の compact をかけた結果（要約と、その後に続いた記録）です。作業場所は Mac の $1 から開発機の $2 に変わりました。要約に出てくる $1 のパスは $2 に読み替えてください。元の会話の全文は $4 にあります。要約にない細部が要るときは、このファイルを検索してください。移動はすでに完了しています。利用者の最初の指示に従って、続きから作業してください。"
+  printf '%s' "[handoff] This conversation continues the Mac session \"$3\", moved to the devbox. Below is the result of the official compact of the earlier conversation (the summary and the records after it). The working folder changed from $1 on the Mac to $2 on the devbox; read any path under $1 in the summary as the same path under $2. The full earlier conversation is in $4; search it when you need details the summary does not have. The move is complete. Follow the user's first instruction and continue the work."
 }
 
 # ---------------------------------------------------------------------------
@@ -111,7 +111,7 @@ cmd_session_start() {
 
 $ctx"
   else
-    ctx="【handoff】Mac のセッション「$name」からの引き継ぎを受け取りましたが、compact の要約が見つかりませんでした。元の会話の全文は $d/transcript.jsonl にあります。作業場所は Mac の $from から開発機の $to に変わりました。"
+    ctx="[handoff] This session received a handoff from the Mac session \"$name\", but no compact summary was found. The full earlier conversation is in $d/transcript.jsonl. The working folder changed from $from on the Mac to $to on the devbox."
   fi
   inbox_consume "$P" "$sid" || true
   # 開発機の新しいセッションを、このプロジェクトのセッションとして記録する（Mac への pull で使う）

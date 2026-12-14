@@ -1,5 +1,5 @@
-# handoff の秘密情報の走査で、当たりを一覧に出さないファイル（ファイルは送る）。
-# パスはこのフォルダ（handoff/）からの相対。走査パターンの定義、その説明、テスト用のダミー鍵
+# Files whose handoff secret-scan hits are known to be harmless (they are still sent).
+# Paths are relative to this folder (handoff/): the scan patterns, the design doc that explains them, and dummy keys in tests.
 lib/workspace.sh
 references/design.md
 test/*.bats

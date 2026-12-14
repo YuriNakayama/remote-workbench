@@ -137,7 +137,7 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   [ "$status" -eq 0 ]
   ctx="$(printf '%s' "$output" | jq -r .hookSpecificOutput.additionalContext)"
   [ "$(printf '%s' "$output" | jq -r .hookSpecificOutput.hookEventName)" = SessionStart ]
-  [[ "$ctx" == *"【handoff】"* ]]
+  [[ "$ctx" == *"[handoff] This conversation continues"* ]]
   [[ "$ctx" == *"SUMMARY-TEXT"* ]]
   [[ "$ctx" == *"<local-command-stdout>Compacted</local-command-stdout>"* ]]
   [[ "$ctx" == *'[tool use: Read] {"file_path":"/a"}'* ]]
@@ -161,7 +161,7 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   grep -v compact_boundary "$f" > "$f.new" && mv "$f.new" "$f"
   run bash -c "$(declare -f session_start_input); session_start_input '$RD' | env HOME='$HANDOFF_REMOTE_HOME' HANDOFF_SIDE=devbox HANDOFF_ROOT='$HANDOFF_REMOTE_ROOT' '$H' session-start"
   ctx="$(printf '%s' "$output" | jq -r .hookSpecificOutput.additionalContext)"
-  [[ "$ctx" == *"compact の要約が見つかりませんでした"* ]]
+  [[ "$ctx" == *"no compact summary was found"* ]]
   [[ "$ctx" == *"transcript.jsonl"* ]]
 }
 
