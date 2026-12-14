@@ -20,6 +20,8 @@ LIB="$HANDOFF_HOME/lib/handoff"
 . "$LIB/workspace.sh"
 # shellcheck source=../lib/handoff/state.sh
 . "$LIB/state.sh"
+# shellcheck source=../lib/handoff/app.sh
+. "$LIB/app.sh"
 [ -f "$LIB/agents/$HANDOFF_AGENT.sh" ] || die "unknown agent: $HANDOFF_AGENT"
 # shellcheck source=../lib/handoff/agents/claude.sh
 . "$LIB/agents/$HANDOFF_AGENT.sh"
@@ -30,6 +32,8 @@ usage:
   handoff push <folder|session name> [--session ID] [--large] [--dry-run]
                                                                   Mac → 開発機（Mac で実行）
   handoff push --self [--large] [--dry-run]                       このセッション自身を開発機へ（Mac で実行）
+  handoff push ... --via app [--allow-transcript-hits]            アプリ方式: compact をかけた写しを送り、アプリで
+                                                                  SSH の新しいセッションを開いて続ける
   handoff pull <folder|session name> [--session ID] [--force] [--dry-run]
                                                                   開発機 → Mac（Mac で実行）
   handoff request pull --self                                     このセッション自身を Mac へ戻す依頼を置く（開発機で実行）
@@ -39,7 +43,8 @@ usage:
                                                                   持ち主の記録を明示的に直す（両側）
   handoff control start                                           Mac に操作用セッションとウォッチャーを立てる
   handoff install                                                 Mac に入れる（コマンド、設定、ガードのフック）
-  handoff install-remote                                          開発機に入れる（同上とスキル）
+  handoff install-remote                                          開発機に入れる（同上と SessionStart フック、スキル）
+  handoff session-start                                           開発機の SessionStart フック（アプリ方式の要約を読み込ませる）
   handoff creds [--check] [--no-tools]                            ホームの認証情報（AWS・RunPod・GitHub・Kaggle）と、それを使うコマンドを開発機にそろえる
   handoff setup [--check]                                         最初に一度: 開発機の準備・認証情報・道具・許可ルール・フォルダの信頼をまとめて済ませる
   handoff trust <folder>... [--check]                             移す前に、両側でフォルダを信頼しておく（利用者が答える）
@@ -134,6 +139,17 @@ cmd__trash() { trash_paths "$1" "$2"; }
 # _prepare <project>: キャッシュを作り直す
 cmd__prepare() { check_project_name "$1"; prepare_tree "$HANDOFF_ROOT/$1" "$(state_key "$1")"; }
 
+# _prepare-bg <project>: キャッシュの作り直しを裏で始める（tmux を使わないアプリ方式用）
+cmd__prepare_bg() {
+  local log
+  check_project_name "$1"
+  [ -z "$HANDOFF_NO_START" ] || { echo "skipped"; return 0; }
+  log="$HANDOFF_STATE_DIR/prepare/$(state_key "$1").log"
+  mkdir -p "$(dirname "$log")"
+  nohup "$HANDOFF_BIN" _prepare "$1" > "$log" 2>&1 < /dev/null &
+  echo "$log"
+}
+
 # _manifest <project>: マニフェストを出す（無ければ空）
 cmd__manifest() { local f; f="$(manifest_path "$1")"; [ -f "$f" ] && cat "$f"; return 0; }
 
@@ -145,6 +161,12 @@ cmd__request_set() { request_set_status "$@"; }
 
 # _session-dir <cwd>: 会話記録のディレクトリ
 cmd__session_dir() { agent_session_dir "$1"; }
+
+# _inbox-dir <project>: 受け取り箱を作って場所を出す
+cmd__inbox_dir() { local d; d="$(inbox_dir "$1")"; mkdir -p "$d"; chmod 700 "$d"; printf '%s\n' "$d"; }
+
+# _inbox-set <project> <subdir> <source sid> <source name> <from dir>
+cmd__inbox_set() { inbox_set "$@"; }
 
 # ---------------------------------------------------------------------------
 # 対象の解決
@@ -202,19 +224,23 @@ remote_owner() {
 # push: Mac → 開発機
 
 cmd_push() {
-  local target="" sid="" self=0 dry=0 large=0
+  local target="" sid="" self=0 dry=0 large=0 via="${HANDOFF_VIA:-tmux}" allow_hits=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --self) self=1 ;;
       --large) large=1 ;;
       --session) sid="$2"; shift ;;
       --dry-run|-n) dry=1 ;;
+      --via) via="$2"; shift ;;
+      --via=*) via="${1#--via=}" ;;
+      --allow-transcript-hits) allow_hits=1 ;;
       -*) die "unknown option: $1" ;;
       *) target="$1" ;;
     esac
     shift
   done
   need_remote
+  case "$via" in app|tmux) ;; *) die "--via must be app or tmux" ;; esac
   [ "$self" = 1 ] || [ -n "$target" ] || die "give a folder or session name, or --self"
   resolve_local_target "$target" "$sid" "$self"
 
@@ -233,7 +259,8 @@ cmd_push() {
   echo "project: $P"
   echo "session: $SNAME ($SID)"
   echo "from:    mac:$ld"
-  echo "to:      devbox:$rd (tmux '$t')"
+  if [ "$via" = app ]; then echo "to:      devbox:$rd (new session in the desktop app, compacted)"
+  else echo "to:      devbox:$rd (tmux '$t')"; fi
   echo "files:   $(tree_summary "$ld") (caches such as .venv and node_modules are not sent)"
   if [ "$(trust_state_remote "$P")" = untrusted ]; then
     # 移す途中で止まらないよう、移す前に止める（信頼は handoff setup でまとめて済ませる）
@@ -249,6 +276,7 @@ cmd_push() {
     exit 1
   fi
   if [ "$dry" = 1 ]; then echo "dry-run: nothing was changed"; return 0; fi
+  if [ "$via" = app ]; then push_app "$ld" "$rd" "$allow_hits"; return 0; fi
 
   # 以前の pull で Mac の tmux に再開していたら、それを止める（同じ claude.ai/code の接続先を取り合わないように）
   if [ "$self" = 0 ] && command -v tmux >/dev/null && tmux has-session -t "=$t" 2>/dev/null; then
@@ -256,7 +284,28 @@ cmd_push() {
   fi
 
   rhome="$(remote_home)"
-  remote "mkdir -p $(sq "$rd") $(sq "$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")")"
+  remote "mkdir -p $(sq "$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")")"
+  push_tree "$ld" "$rd" "$rhome"
+  local sdir rsdir
+  sdir="$(agent_session_dir "$SCWD")"
+  rsdir="$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")"
+  rsync -a "$sdir/$SID.jsonl" "$(rpath "$rsdir")/"
+  if [ -d "$sdir/$SID" ]; then rsync -a "$sdir/$SID" "$(rpath "$rsdir")/"; fi
+
+  remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
+  manifest_set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
+
+  res="$(remote_handoff _start "$rd$SUB" "$SID" "$SNAME" "$t" "$(handoff_message Mac 開発機 "$ld" "$rd" "$P")" "$P")"
+  echo "moved: $P is now owned by the devbox"
+  report_start "$res" devbox "$t" "$SNAME"
+  echo "NOTE: if the session on the Mac has Remote Control on, turn it off. Both copies use the same claude.ai/code session, and the Mac copy would keep answering there."
+}
+
+# push_tree <Mac のプロジェクト> <開発機のプロジェクト> <開発機のホーム>: 作業ツリーを開発機へ写す
+# 上書き・削除するファイルは開発機の trash へ退避し、写した後の状態を衝突検出用に記録する
+push_tree() {
+  local ld="$1" rd="$2" rhome="$3" ts trash n
+  remote "mkdir -p $(sq "$rd")"
   ts="$(date +%Y%m%d%H%M%S)"
   trash="$rhome/.local/state/workbench/handoff/trash/$(state_key "$P")-$ts"
   sync_tree "$ld" "$(rpath "$rd")" "$trash"
@@ -265,21 +314,8 @@ cmd_push() {
   # Mac で消したファイルは、開発機でも消す（退避してから）
   n="$(only_in_second <(list_files "$ld" | LC_ALL=C sort) <(remote_handoff _list "$rd") | remote_handoff _trash "$rd" "$trash")"
   [ "$n" = 0 ] || echo "removed on the devbox: $n files deleted on the Mac (kept in $trash)"
-  local sdir rsdir
-  sdir="$(agent_session_dir "$SCWD")"
-  rsdir="$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")"
-  rsync -a "$sdir/$SID.jsonl" "$(rpath "$rsdir")/"
-  if [ -d "$sdir/$SID" ]; then rsync -a "$sdir/$SID" "$(rpath "$rsdir")/"; fi
-
   file_stats "$ld" > "$(stats_path "$P")"
   rm -f "$(hashes_path "$P")"
-  remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
-  manifest_set "$P" devbox "$SID" "$SNAME" "$t" "$SUB"
-
-  res="$(remote_handoff _start "$rd$SUB" "$SID" "$SNAME" "$t" "$(handoff_message Mac 開発機 "$ld" "$rd" "$P")" "$P")"
-  echo "moved: $P is now owned by the devbox"
-  report_start "$res" devbox "$t" "$SNAME"
-  echo "NOTE: if the session on the Mac has Remote Control on, turn it off. Both copies use the same claude.ai/code session, and the Mac copy would keep answering there."
 }
 
 # 送る秘密情報をファイル名で示す（値は出さない）
@@ -579,6 +615,21 @@ install_hook() {
   echo "guard hook: added to $s (backup: $s.bak-handoff)"
 }
 
+SESSION_START_CMD='$HOME/.local/bin/handoff session-start'
+
+# install_session_hook <settings.json>: アプリ方式の SessionStart フックを足す（開発機だけ。何度実行しても 1 つだけ）
+install_session_hook() {
+  local s="$1" tmp
+  if jq -e '[.hooks.SessionStart[]?.hooks[]?.command] | any(contains("handoff session-start"))' "$s" >/dev/null; then
+    echo "session-start hook: already in $s"; return 0
+  fi
+  [ -f "$s.bak-handoff" ] || cp -p "$s" "$s.bak-handoff"
+  tmp="$s.tmp.$$"
+  jq --arg c "$SESSION_START_CMD" '.hooks.SessionStart = ((.hooks.SessionStart // []) + [{matcher: "startup", hooks: [{type: "command", command: $c}]}])' "$s" > "$tmp"
+  mv "$tmp" "$s"
+  echo "session-start hook: added to $s"
+}
+
 cmd_install() {
   mkdir -p "$HOME/.local/bin" "$(dirname "$HANDOFF_CONF")"
   ln -sfn "$HANDOFF_BIN" "$HOME/.local/bin/handoff"
@@ -595,6 +646,7 @@ cmd_install() {
     echo "config: kept $HANDOFF_CONF"
   fi
   install_hook "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+  if [ "$HANDOFF_SIDE" = devbox ]; then install_session_hook "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; fi
 }
 
 # 開発機に、Mac のプロジェクトの場所と同じパスから作業場所へのシンボリックリンクを作る。
@@ -948,12 +1000,16 @@ main() {
     _list) cmd__list "$@" ;;
     _trash) cmd__trash "$@" ;;
     _prepare) cmd__prepare "$@" ;;
+    _prepare-bg) cmd__prepare_bg "$@" ;;
     _summary) cmd__summary "$@" ;;
     _manifest) cmd__manifest "$@" ;;
     _manifest-set) cmd__manifest_set "$@" ;;
     _request-list) cmd__request_list ;;
     _request-set) cmd__request_set "$@" ;;
     _session-dir) cmd__session_dir "$@" ;;
+    _inbox-dir) cmd__inbox_dir "$@" ;;
+    _inbox-set) cmd__inbox_set "$@" ;;
+    session-start) cmd_session_start ;;
     -h|--help|help|"") usage ;;
     *) usage >&2; exit 2 ;;
   esac

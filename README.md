@@ -81,6 +81,7 @@ bin/handoff install            # Mac に入れる（~/.local/bin/handoff、設�
 # ~/.config/workbench/handoff.conf の HANDOFF_REMOTE_HOST に、開発機の SSH の Host 名を書く
 handoff setup                  # 最初に一度、自分の端末で: 開発機の準備・認証情報と道具・許可ルール・フォルダの信頼をまとめて済ませる
 handoff setup --check          # 足りないものが無いか確かめるだけ（push / pull は足りなければ移す前に止まる）
+handoff install-remote         # 開発機に入れる（本体、設定、ガードと SessionStart のフック、/handoff スキル）
 handoff control start          # Mac に操作用セッション「workbench」とウォッチャーを立てる（スマホから頼むとき）
 
 handoff push 03_carrier --dry-run   # 何を送るか確かめる
@@ -88,6 +89,8 @@ handoff push 03_carrier             # Mac → 開発機
 handoff pull 03_carrier             # 開発機 → Mac
 handoff status
 ```
+
+デスクトップアプリのまま開発機で続けるときは、アプリ方式（`handoff push --self --via app`）を使います。Mac で会話の写しに公式の compact をかけて開発機へ送り、アプリの SSH 接続で開いた新しいセッションに、開発機の SessionStart フックが要約を読み込ませます。
 
 Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats test/handoff` で実行します。
 
