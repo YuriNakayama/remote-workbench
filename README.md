@@ -96,7 +96,7 @@ handoff status
 
 Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats handoff/test` で実行します。
 
-`handoff/` が `/handoff` スキルの正本です。直したら、ハブ（`~/project/98_skills/skills/global/handoff/`）にコピーし、ハブでコミットしてから配ります。
+`handoff/` が `/handoff` スキルの正本です。このリポジトリで開いたセッションでは、`.claude/skills/handoff`（`handoff/` へのシンボリックリンク）から、正本のスキルをそのまま試せます。直したら、ハブ（`~/project/98_skills/skills/global/handoff/`）にコピーし、ハブでコミットしてから配ります。
 
 ## 費用の目安（月額・USD）
 
