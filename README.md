@@ -89,6 +89,7 @@ handoff control start          # Mac に操作用セッション「workbench」�
 handoff push 03_carrier --dry-run   # 何を送るか確かめる
 handoff push 03_carrier             # Mac → 開発機
 handoff pull 03_carrier             # 開発機 → Mac
+handoff allowlist show         # 走査の当たりを一覧に出さないファイル（.handoffallow。どの深さのフォルダにも置ける）
 handoff status
 ```
 

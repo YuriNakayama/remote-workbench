@@ -1,5 +1,0 @@
-# handoff の秘密情報の走査で、当たりを無視するファイル（ファイルは送る）
-# 走査パターンの定義、その説明、テスト用のダミー鍵
-handoff/lib/workspace.sh
-handoff/references/design.md
-handoff/test/*.bats

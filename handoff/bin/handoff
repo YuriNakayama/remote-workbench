@@ -41,6 +41,9 @@ usage:
   handoff status [<folder>]                                       持ち主とセッションの一覧
   handoff status --repair <folder> --owner mac|devbox [--session ID] [--tmux NAME]
                                                                   持ち主の記録を明示的に直す（両側）
+  handoff allowlist show [<folder>]                               走査の当たりを一覧に出さないファイル（.handoffallow）と、まだ出るものを見る
+  handoff allowlist add <file>... [--in <folder>]                 害がないと確かめたファイルを .handoffallow に足す（近い .handoffallow に書く）
+  handoff allowlist remove <file>...                              .handoffallow から外す
   handoff control start                                           Mac に操作用セッションとウォッチャーを立てる
   handoff install                                                 Mac に入れる（コマンド、設定、ガードのフック）
   handoff install-remote                                          開発機に入れる（同上と SessionStart フック、スキル）
@@ -596,6 +599,111 @@ cmd_guard() {
 }
 
 # ---------------------------------------------------------------------------
+# allowlist: 走査の当たりを一覧に出さないファイル（.handoffallow）を見る・足す・外す
+
+# abs_path <path>: 作業中のフォルダからの相対パスを絶対パスにする（存在は問わない）
+abs_path() {
+  case "$1" in /*) printf '%s\n' "${1%/}" ;; *) printf '%s\n' "$PWD/${1#./}" | sed 's|/\./|/|g; s|/$||' ;; esac
+}
+
+# allowlist_project <folder>: folder を含むプロジェクト（root からの相対）を決める。移したことのあるプロジェクトは
+# その記録の単位、無ければ移すときと同じ決め方（git の最上位、そうでなければそのフォルダ）。こちらが持ち主でなければ止める
+allowlist_project() {
+  local P owner
+  P="$(manifest_of_dir "$1")" || P="$(unit_of_dir "$1")" || die "$1 is not inside $HANDOFF_ROOT, or is the root itself"
+  owner="$(manifest_get "$P" owner)"
+  [ -z "$owner" ] || [ "$owner" = "$HANDOFF_SIDE" ] || die "$P is owned by '$owner'. Change .handoffallow on that side"
+  printf '%s\n' "$P"
+}
+
+# allow_target <project dir> <file の project からの相対> <置き場所の指定（空可）>: 使う .handoffallow のフォルダ（project からの相対。直下は .）
+allow_target() {
+  local pd="$1" rel="$2" into="$3" d
+  if [ -n "$into" ]; then
+    case "$rel" in "$into"/*) printf '%s\n' "$into"; return 0 ;; esac
+    [ "$into" = . ] && { echo .; return 0; }
+    die "$rel is not under $into"
+  fi
+  d="$(dirname "$rel")"
+  while [ "$d" != . ]; do
+    [ -f "$pd/$d/.handoffallow" ] && { printf '%s\n' "$d"; return 0; }
+    d="$(dirname "$d")"
+  done
+  echo .
+}
+
+cmd_allowlist() {
+  local sub="${1:-show}" into="" args="" a P pd rel d entry f n=0
+  [ $# -gt 0 ] && shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --in) into="$2"; shift ;;
+      -*) die "unknown option: $1" ;;
+      *) args="$args
+$1" ;;
+    esac
+    shift
+  done
+  case "$sub" in
+    show)
+      a="$(printf '%s\n' "$args" | sed -n 2p)"; [ -n "$a" ] || a="$PWD"
+      a="$(abs_path "$a")"
+      P="$(manifest_of_dir "$a")" || P="$(unit_of_dir "$a")" || die "$a is not inside $HANDOFF_ROOT, or is the root itself"
+      pd="$HANDOFF_ROOT/$P"
+      echo "project: $P"
+      f="$(cd "$pd" && list_files "$pd" | allow_files)"
+      if [ -z "$f" ]; then echo "allow files: (none)"; else
+        printf '%s\n' "$f" | while IFS= read -r a; do
+          echo "allow file: $a"
+          { grep -vE '^[[:space:]]*(#|$)' "$pd/$a" || true; } | sed 's/^/  /'
+        done
+      fi
+      f="$(secret_files "$pd")"
+      if [ -z "$f" ]; then echo "still listed as secrets: (none)"; else
+        echo "still listed as secrets (names only):"; printf '%s\n' "$f" | sed 's/^/  /'; fi
+      ;;
+    add|remove)
+      [ -n "$args" ] || die "usage: handoff allowlist $sub <file>... [--in <folder>]"
+      # プロジェクトは作業中のフォルダから決める（ファイルはその中にあること）
+      P="$(allowlist_project "$PWD")"
+      pd="$HANDOFF_ROOT/$P"
+      while IFS= read -r a; do
+        [ -n "$a" ] || continue
+        a="$(abs_path "$a")"
+        rel="${a#"$pd"/}"
+        [ "$rel" != "$a" ] || die "$a is not inside the project $pd"
+        if [ "$sub" = add ]; then
+          [ -f "$a" ] || die "no such file: $a"
+          d="$(allow_target "$pd" "$rel" "$(if [ -n "$into" ]; then r="$(abs_path "$into")"; [ "$r" = "$pd" ] && echo . || echo "${r#"$pd"/}"; fi)")"
+          if [ "$d" = . ]; then entry="$rel"; f="$pd/.handoffallow"; else entry="${rel#"$d"/}"; f="$pd/$d/.handoffallow"; fi
+          if [ -f "$f" ] && grep -qxF "$entry" "$f"; then echo "already allowed: $entry (in ${f#"$pd"/})"; continue; fi
+          [ -f "$f" ] || printf '# handoff の秘密情報の走査で、当たりを一覧に出さないファイル（ファイルは送る）。パスはこのフォルダからの相対\n' > "$f"
+          printf '%s\n' "$entry" >> "$f"
+          echo "allowed: $entry (in ${f#"$pd"/})"; n=$((n + 1))
+        else
+          # このファイルを書いた行を、上のフォルダの .handoffallow から探して外す（パターンの行は外さない）
+          d="$(dirname "$rel")"; f=""
+          while :; do
+            if [ "$d" = . ]; then entry="$rel"; f="$pd/.handoffallow"; else entry="${rel#"$d"/}"; f="$pd/$d/.handoffallow"; fi
+            if [ -f "$f" ] && grep -qxF "$entry" "$f"; then
+              grep -vxF "$entry" "$f" > "$f.tmp.$$" || true
+              mv "$f.tmp.$$" "$f"
+              echo "removed: $entry (from ${f#"$pd"/})"; n=$((n + 1)); break
+            fi
+            [ "$d" = . ] && { echo "not listed by name: $rel (a pattern may still match it; see handoff allowlist show)"; break; }
+            d="$(dirname "$d")"
+          done
+        fi
+      done <<EOF
+$args
+EOF
+      [ "$n" = 0 ] || echo "Commit the changed .handoffallow with the project."
+      ;;
+    *) die "usage: handoff allowlist show [<folder>] | add <file>... [--in <folder>] | remove <file>..." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
 # install
 
 GUARD_CMD='$HOME/.local/bin/handoff guard'
@@ -984,6 +1092,7 @@ main() {
     watch) cmd_watch "$@" ;;
     status) cmd_status "$@" ;;
     guard) cmd_guard ;;
+    allowlist) cmd_allowlist "$@" ;;
     control) cmd_control "$@" ;;
     trust) cmd_trust "$@" ;;
     creds) cmd_creds "$@" ;;

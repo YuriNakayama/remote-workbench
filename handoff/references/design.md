@@ -87,6 +87,7 @@ handoff/
   │   └── agents/
   │       ├── claude.sh       # Claude Code アダプタ
   │       └── codex.sh        # 将来の Codex アダプタ
+  ├── .handoffallow           # このフォルダの走査の当たりを一覧に出さない（パターン定義、設計書、テストのダミー鍵）
   ├── config/handoff.conf.example   # 設定の例（実ファイルは ~/.config/workbench/handoff.conf。git 管理外）
   ├── references/design.md    # この設計書
   └── test/
@@ -264,6 +265,8 @@ Claude Code の PreToolUse フックで、cwd のプロジェクトのマニフ�
 - 送る前に、送る秘密情報を**ファイル名で**示す。名前で分かるもの（上の表）と、中身の走査で当たったものの両方。値は表示しない
 - 走査パターン: AWS のアクセスキー（`AKIA`・`ASIA`）、`aws_secret_access_key`、`tskey-`、`sk-ant-`、GitHub・Slack のトークン、`-----BEGIN .* PRIVATE KEY-----`
 - `.handoffallow`（1 行 1 パス、glob 可）に書いたファイルは、走査で当たっても一覧に出さない。テストのダミー鍵や、走査パターンの定義そのものに使う
+  - どの深さのフォルダにも置ける。パスはその `.handoffallow` を置いたフォルダからの相対で書き、そのフォルダより下のファイルにだけ効く。中身と一緒に動くフォルダ（例: スキルのフォルダ `handoff/`）は、自分の `.handoffallow` を持つ。コピー先でも同じ当たりが一覧から外れる
+  - 見る・足す・外すは `handoff allowlist show | add <file>... [--in <folder>] | remove <file>...`。`add` は、ファイルに近い上のフォルダの `.handoffallow` に書く（無ければプロジェクトの直下）。プロジェクトは作業中のフォルダから決め、持ち主でない側では変えない
 - 開発機のスナップショット（Lightsail の自動スナップショット）にも秘密情報が含まれる
 - プロジェクトの外の認証情報は、移すたびではなく `handoff creds` で一度だけ開発機にそろえる（利用者の判断で、Mac と同じものを写す方針）。対象は `HANDOFF_CRED_PATHS`（既定: `~/.aws` の config・credentials・sso/cache、`~/.runpod`、`~/.kaggle/kaggle.json`）と GitHub（Mac の `gh auth token` を開発機の `gh auth login --with-token` へ渡す）。写した後は本人だけが読めるようにし、中身は表示しない。あわせて terraform・aws・runpodctl を、Mac と同じ版で公式の配布元から `~/.local/bin` に入れる（チェックサムを照合）。`--check` で、開発機で実際に使えるかを OK / FAILED で示す
 

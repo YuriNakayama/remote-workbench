@@ -481,3 +481,50 @@ guard_input() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"ready"* ]]
 }
+
+@test ".handoffallow in a subfolder applies to that subfolder only, with paths relative to it" {
+  mkdir -p "$LD/tool/test" "$LD/other"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tool/test/fake.bats"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/other/fake.bats"
+  printf 'test/*.bats\n' > "$LD/tool/.handoffallow"
+  run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"tool/test/fake.bats"* ]]
+  [[ "$output" == *"other/fake.bats"* ]]
+}
+
+@test "allowlist add writes to the nearest .handoffallow, and remove takes it out" {
+  mkdir -p "$LD/tool/test" "$LD/docs"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/tool/test/a.bats"
+  printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$LD/docs/b.md"
+  printf '# mine\n' > "$LD/tool/.handoffallow"
+  cd "$LD"
+  run "$H" allowlist add tool/test/a.bats docs/b.md
+  [ "$status" -eq 0 ]
+  [ "$(grep -vc '^#' tool/.handoffallow)" = 1 ]
+  grep -qx 'test/a.bats' tool/.handoffallow
+  grep -qx 'docs/b.md' .handoffallow
+  run "$H" allowlist add tool/test/a.bats
+  [[ "$output" == *"already allowed"* ]]
+  run "$H" allowlist show
+  [[ "$output" == *"allow file: tool/.handoffallow"* ]]
+  [[ "$output" != *"  docs/b.md"*"still listed"* ]]
+  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]]
+  run "$H" allowlist remove docs/b.md
+  [ "$status" -eq 0 ]
+  ! grep -qx 'docs/b.md' .handoffallow
+  run "$H" allowlist show
+  [[ "$output" == *"still listed as secrets"*"docs/b.md"* ]]
+  # --in で置き場所を決める
+  run "$H" allowlist add tool/test/a.bats --in tool/test
+  grep -qx 'a.bats' tool/test/.handoffallow
+}
+
+@test "allowlist refuses changes on the side that does not own the project" {
+  "$H" push "$P"
+  mkdir -p "$LD/x"; echo k > "$LD/x/f"
+  cd "$LD"
+  run "$H" allowlist add x/f
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"owned by 'devbox'"* ]]
+}
