@@ -93,7 +93,7 @@ handoff allowlist show         # 走査の当たりを一覧に出さないフ�
 handoff status
 ```
 
-デスクトップアプリのまま開発機で続けるときは、アプリ方式（`handoff push --self --via app`）を使います。Mac で会話の写しに公式の compact をかけて開発機へ送り、アプリの SSH 接続で開いた新しいセッションに、開発機の SessionStart フックが要約を読み込ませます。
+方式は `handoff push` が移すセッションの出どころで選びます（`--via auto`）。デスクトップアプリのセッションをアプリから移すとアプリ方式、CLI・tmux のセッションは tmux 方式です。`--via app|tmux` で明示もできます。アプリ方式では、Mac で会話の写しに公式の compact をかけて開発機へ送り、アプリの SSH 接続で開いた新しいセッションに、開発機の SessionStart フックが要約を読み込ませます。
 
 Claude アプリからは `/handoff` スキルで頼みます（「このセッションを開発機へ」「〇〇を Mac に戻して」）。開発機のセッションが「Mac へ戻して」と頼まれた場合は、依頼を置くだけです。Mac のウォッチャーがそれを拾って移します。テストは `bats handoff/test` で実行します。
 
