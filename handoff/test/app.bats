@@ -87,6 +87,9 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   run "$H" push "$P" --via app
   [ "$status" -eq 0 ]
   [[ "$output" == *"open-session: host=local cwd=$RD"* ]] || false
+  # 新しいセッションの名前と、どこから開けるかを知らせる（issue #4）
+  [[ "$output" == *"session-title: アプリのセッション (devbox)"* ]] || false
+  [[ "$output" == *"Where to find it: the desktop app's session list"* ]] || false
   [ -f "$RD/src/main.py" ]
   # 秘密情報も作業ツリーと一緒に送り、名前だけを示す。フォルダは本人だけが読める
   [ -f "$RD/.env" ]

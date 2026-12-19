@@ -400,10 +400,18 @@ report_secrets() {
   printf '%s\n' "$1" | sed 's/^/  /'
 }
 
+# remote_attach_hint <where> <tmux>: Mac の端末から tmux の会話を見るコマンド
+remote_attach_hint() {
+  if [ "$1" = devbox ]; then printf 'ssh -t %s tmux attach -t %s\n' "$HANDOFF_REMOTE_HOST" "$2"
+  else printf 'tmux attach -t %s\n' "$2"; fi
+}
+
 report_start() {
   local res="$1" where="$2" t="$3" name="$4"
   case "$res" in
-    started) echo "resumed on $where as '$name' (Remote Control). Open it from the Claude app or claude.ai/code." ;;
+    started)
+      echo "resumed on $where as '$name' (Remote Control, tmux '$t')."
+      echo "Where to find it: the Claude app on the phone or claude.ai/code, under '$name'. It is not in the desktop app's session list on the Mac; to watch it from the Mac, run: $(remote_attach_hint "$where" "$t")" ;;
     skipped) echo "not resumed (HANDOFF_NO_START)" ;;
     menu-prompt) echo "ACTION NEEDED: the agent on $where is showing a question with choices. Answer it yourself: tmux attach -t $t" ;;
     trust-prompt) echo "ACTION NEEDED: the agent on $where is asking whether to trust the folder. Answer it yourself: tmux attach -t $t" ;;
